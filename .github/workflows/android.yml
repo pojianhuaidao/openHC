@@ -1,0 +1,96 @@
+name: 构建与测试
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# tag 触发时要创建 Release，需要写 contents 的权限。
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # 连接参数只放在仓库 secret 里，构建期临时落盘，由 app/build.gradle.kts 的 OPENHC_IDENTITY_DIR
+      # 打进 assets/openhc-identity.json；随 runner 销毁，不进仓库、不进日志。
+      # 配置：Settings → Secrets and variables → Actions → New repository secret，
+      # 名称 OPENHC_IDENTITY_JSON，值为 openhc-identity.json 的完整内容（格式见 docs/identity.example.json）。
+      OPENHC_IDENTITY_JSON: ${{ secrets.OPENHC_IDENTITY_JSON }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 拒绝提交凭据（见 SECURITY.md）
+        run: python3 tools/check_public_tree.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: 注入连接参数 openhc-identity.json
+        id: identity
+        run: |
+          set -euo pipefail
+          if [ -z "${OPENHC_IDENTITY_JSON}" ]; then
+            echo "::warning::仓库没有配置 secret OPENHC_IDENTITY_JSON，本次构建的安装包不会带连接参数。"
+            echo "have_identity=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          dir="${RUNNER_TEMP}/openhc-identity"
+          mkdir -p "$dir"
+          printf '%s\n' "${OPENHC_IDENTITY_JSON}" > "$dir/openhc-identity.json"
+          chmod 600 "$dir/openhc-identity.json"
+          python3 - "$dir/openhc-identity.json" <<'PY'
+          import json
+          import sys
+
+          path = sys.argv[1]
+          try:
+              with open(path, encoding="utf-8") as f:
+                  data = json.load(f)
+          except json.JSONDecodeError as exc:
+              sys.exit("secret OPENHC_IDENTITY_JSON 不是合法 JSON：" + str(exc))
+          missing = [k for k in ("format", "host", "nearbyKeys", "authService") if k not in data]
+          if missing:
+              sys.exit("openhc-identity.json 缺少字段：" + "、".join(missing))
+          print("连接参数字段完整（format/host/nearbyKeys/authService）")
+          PY
+          # app/build.gradle.kts 会校验这个目录里只能有 openhc-identity.json
+          echo "OPENHC_IDENTITY_DIR=${dir}" >> "$GITHUB_ENV"
+          echo "have_identity=1" >> "$GITHUB_OUTPUT"
+      - name: 检查并构建调试包
+        run: ./gradlew --console=plain check assembleDebug
+      - name: 校验连接参数确实打进了 APK
+        if: steps.identity.outputs.have_identity == '1'
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          test -f "$apk" || { echo "::error::没有找到 $apk"; exit 1; }
+          unzip -l "$apk" | grep -q 'assets/openhc-identity.json' \
+            || { echo "::error::APK 里没有 assets/openhc-identity.json，连接参数没有打进去"; exit 1; }
+          echo "APK 已包含 assets/openhc-identity.json"
+          ls -l "$apk"
+      - name: 上传 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: openhc-debug-${{ github.sha }}
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+      - name: 打 tag 时发布 Release
+        if: startsWith(github.ref, 'refs/tags/') && steps.identity.outputs.have_identity == '1'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: app/build/outputs/apk/debug/app-debug.apk
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+      - name: 没有连接参数时判定失败
+        if: steps.identity.outputs.have_identity != '1'
+        run: |
+          echo "::error::安装包里没有连接参数，装上也连不上车机。请到 Settings → Secrets and variables → Actions"
+          echo "::error::添加 secret：名称 OPENHC_IDENTITY_JSON，值为 openhc-identity.json 的完整内容，然后重跑本 workflow。"
+          exit 1
