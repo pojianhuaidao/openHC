@@ -337,8 +337,8 @@ private fun AppRoot(
         Screen.SETTINGS -> {
             val context = LocalContext.current
             val screenSpec = remember { io.github.gcbond.openhc.connection.DisplayArea.screenFor(context, settings.fullScreen) }
-            val systemBluetooth = remember { DeviceInfo.localBluetoothAddress(context) }
-            SettingsScreen(settings, screenSpec, systemBluetooth, onBack = closeSettings)
+            val bluetooth = remember { DeviceInfo.localBluetoothAddressChoice(context) }
+            SettingsScreen(settings, screenSpec, bluetooth, onBack = closeSettings)
         }
         Screen.PROJECTION -> if (projectionWireless) {
             ProjectionScreen(wState.projection, wDecoder, wTouchResets, onInput = wireless::sendInput)

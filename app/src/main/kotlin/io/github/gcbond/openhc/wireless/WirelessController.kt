@@ -16,8 +16,6 @@ import androidx.core.content.ContextCompat
 import io.github.gcbond.openhc.IdentityLoader
 import io.github.gcbond.openhc.OpenHcApp
 import io.github.gcbond.openhc.audio.AudioOutput
-import io.github.gcbond.openhc.connection.BluetoothAddressPolicy
-import io.github.gcbond.openhc.connection.BluetoothSource
 import io.github.gcbond.openhc.connection.CarHome
 import io.github.gcbond.openhc.connection.DeviceInfo
 import io.github.gcbond.openhc.connection.DisplayPlan
@@ -417,20 +415,12 @@ class WirelessController(
             is IdentityLoader.Result.Invalid ->
                 return blocked(kind, WirelessNotice.IdentityInvalid(loaded.reason), AutoHold.IDENTITY_MISSING)
         }
-        // 二维码、握手、认证里的车机身份都由它推出，必须是真实地址：读不到就只能让车主填。
-        val systemAddress = DeviceInfo.localBluetoothAddress(app)
-        val bluetooth = BluetoothAddressPolicy.chooseForWireless(systemAddress, settings.manualBluetoothAddress)
+        // 二维码、握手、认证里的车机身份都由它推出，必须是真实地址：车机自己写在文件/系统属性里的，或者系统接口读到的。
+        // 地址一律自动读，不再让车主填。
+        val bluetooth = DeviceInfo.localBluetoothAddressChoice(app)
         val address = bluetooth.address
             ?: return blocked(kind, WirelessNotice.BluetoothAddressMissing, AutoHold.BLUETOOTH_ADDRESS_MISSING)
-        // 无线用系统里读到的真实地址；手填的只在读不到时用。手填的像编出来的地址时，界面提醒一句。
-        val manual = BluetoothAddressPolicy.normalize(settings.manualBluetoothAddress)
-        if (bluetooth.source == BluetoothSource.SYSTEM_PROPERTY && manual != null && manual != address) {
-            Log.i(TAG, "手填的蓝牙地址和系统里读到的不同：无线用系统里的真实地址，手填的只用于有线")
-        }
-        val addressMismatch = bluetooth.source == BluetoothSource.MANUAL && BluetoothAddressPolicy.isLocallyAdministered(address)
-        if (addressMismatch) {
-            Log.w(TAG, "读不到系统里的蓝牙地址，用的是手填的；它像是编出来的地址，不是车机真实地址时扫码后不会有反应")
-        }
+        Log.i(TAG, "车机蓝牙地址 $address（来源 ${bluetooth.source}）")
         val adapter = BluetoothStatus.adapter(app)
             ?: return blocked(kind, WirelessNotice.BluetoothUnsupported, AutoHold.BLUETOOTH_OFF)
         if (BluetoothStatus.state(adapter) != BluetoothStatus.State.ON) {
@@ -511,7 +501,7 @@ class WirelessController(
         )
         Log.i(TAG, "第 ${current.id} 次无线连接的清晰度：${clarity.key}，声明码率 ${VideoClarity.describe(config.display.bitrate)}")
         setAutoHold(null)
-        apply(WirelessSignal.AttemptStarted(current.id, addressMismatch, autoReconnect = kind == Kind.AUTO, direct = false))
+        apply(WirelessSignal.AttemptStarted(current.id, autoReconnect = kind == Kind.AUTO, direct = false))
         current.runner.start()
         watchTermination(current)
     }
@@ -753,7 +743,7 @@ class WirelessController(
     private fun reconnectConditions(forDial: Boolean = false): ReconnectPolicy.Conditions {
         val adapter = BluetoothStatus.adapter(app)
         val sdk = Build.VERSION.SDK_INT
-        val address = BluetoothAddressPolicy.chooseForWireless(DeviceInfo.localBluetoothAddress(app), settings.manualBluetoothAddress).address
+        val address = DeviceInfo.localBluetoothAddress(app)
         return ReconnectPolicy.Conditions(
             enabled = forDial || wirelessPrefs.connectOnBluetooth,
             wiredOnly = wirelessPrefs.wiredOnly,

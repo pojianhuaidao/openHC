@@ -52,11 +52,8 @@ internal class LePairingSession(context: Context) {
     private var receiverRegistered = false
     private var entranceOpen = false
 
-    /** 结束时要改回去的原名称；没改过名为 null。 */
+    /** 车机原来的蓝牙名称（只读记录，OpenHC 不改名，结束也不改回去）。 */
     private var original: String? = null
-
-    /** 本会话自己调过改名（不是沿用上次留下的临时名称）。 */
-    private var renamed = false
     private var started = false
     private var closed = false
     private var nameWait: Runnable? = null
@@ -105,7 +102,7 @@ internal class LePairingSession(context: Context) {
         }
     }
 
-    /** 关掉入口、改回名称。可重复调用。 */
+    /** 关掉入口。可重复调用。 */
     fun close(why: String) {
         if (closed) return
         closed = true
@@ -253,7 +250,7 @@ internal class LePairingSession(context: Context) {
         signal(LePairingSignal.Failed(failure, detail))
     }
 
-    /** 关掉入口、注销广播接收、改回名称。可重复调用。 */
+    /** 关掉入口、注销广播接收。可重复调用。 */
     private fun shutdown() {
         nameWait?.let { main.removeCallbacks(it) }
         nameWait = null
@@ -267,22 +264,9 @@ internal class LePairingSession(context: Context) {
                 // 已经注销过。
             }
         }
-        val name = original ?: return
         original = null
         if (LePairingNames.active === this) LePairingNames.active = null
-        // 本会话自己改的名：不看现在的名称，直接改回去。改名是异步的，刚改就取消时读到的还是原名称，
-        // 按现在的名称判断会以为不用改，随后临时名称才生效，就留在车机上了；再发一次改回，系统按先后顺序处理。
-        val adapter = adapter
-        if (renamed && adapter != null && LePairingNames.setName(adapter, name)) {
-            renamed = false
-            LePairingNames.forget(app)
-            Log.i(TAG, "补配对结束：车机蓝牙名称已改回原来的")
-            return
-        }
-        // 沿用上次留下的、或这次没改回去（蓝牙关了等）：按记录和规则改，改不了就等蓝牙打开或下次启动。
-        // 记录万一被删了就补上，免得改不回去。
-        if (LePairingNames.saved(app) == null) LePairingNames.save(app, name)
-        LePairingNames.restoreIfNeeded(app, "补配对结束")
+        // OpenHC 不改车机原来的蓝牙名称，所以结束的时候没有任何名称要改回去。
     }
 
     private fun onUiVisibilityChanged(visible: Boolean) {
@@ -317,8 +301,11 @@ internal class LePairingSession(context: Context) {
 }
 
 /**
- * 车机蓝牙原名称的记录与恢复（单独一个 SharedPreferences 文件）。改名前同步落盘；改回去以后删掉。
- * 进程中途没了，下次启动（[OpenHcApp]）、或本进程里蓝牙重新打开时，按 [LePairingRules.restorePlan] 改回去。
+ * 车机蓝牙名称的只读读取（单独一个 SharedPreferences 文件只用来清掉旧版本留下的改名记录）。
+ *
+ * OpenHC 不改车机原来的蓝牙名称：名称是车主在手机蓝牙列表里认车机的依据，临时改名一旦没改回去
+ * （进程被杀、车机断电、蓝牙关着）就一直挂着。所以这里只有 [readName] 会碰蓝牙，
+ * [restoreIfNeeded] 只把旧版本留下的记录删掉，不做任何改名。
  */
 internal object LePairingNames {
     private const val TAG = "OpenHC-LePair"
@@ -328,20 +315,14 @@ internal object LePairingNames {
     @Volatile
     private var activeRef: WeakReference<LePairingSession>? = null
 
-    /** 正在进行的补配对（主线程上读写）：它在时不去改回名称。 */
+    /** 正在进行的补配对（主线程上读写）：它在时不动记录。 */
     var active: LePairingSession?
         get() = activeRef?.get()
         set(value) {
             activeRef = value?.let { WeakReference(it) }
         }
 
-    private var waitingForBluetooth = false
-
     fun saved(context: Context): String? = prefs(context).getString(KEY_ORIGINAL, null)?.takeIf { it.isNotEmpty() }
-
-    /** 同步落盘：返回 false 时不能改名。要拿 commit 的结果，KTX 的 edit 不给，所以不用它。 */
-    @SuppressLint("UseKtx")
-    fun save(context: Context, name: String): Boolean = prefs(context).edit().putString(KEY_ORIGINAL, name).commit()
 
     fun forget(context: Context) = prefs(context).edit { remove(KEY_ORIGINAL) }
 
@@ -354,79 +335,14 @@ internal object LePairingNames {
     }
 
     /**
-     * 保留这个入口只为兼容旧调用，**什么也不做**：OpenHC 一律不改车机原来的蓝牙名称。
-     *
-     * 原来靠把车机名称临时改成 [LePairingRules.PAIRING_NAME] 让手机在蓝牙列表里认得出来，用完再改回去。
-     * 临时改名对车主是可见的破坏：名字是车主认车机的依据，还可能被车机自己的应用或手机的配对记录认错；
-     * 一旦没改回去（进程被杀、车机断电、蓝牙关着），车机就一直挂着个临时名字。改成开入口、靠加密 GATT 认设备。
-     */
-    @Suppress("UNUSED_PARAMETER")
-    fun setName(adapter: BluetoothAdapter, name: String): Boolean {
-        Log.i(TAG, "不修改车机蓝牙名称（OpenHC 不再改名）")
-        return false
-    }
-
-    /**
-     * 有记着的原名称就按规则处理：改回去、删记录，或者以后再说（这时登记一个蓝牙打开时再试的广播接收）。
-     * 有补配对在进行时不动。任意线程可调用。返回 true 表示没有要改回去的了。
+     * 旧版本把车机名称临时改成临时名、用完再改回去；现在一律不改名，这里只把残留的记录删掉。
+     * 任意线程可调用。返回值保留只为兼容旧调用，恒为 true（没有要改回去的名称了）。
      */
     fun restoreIfNeeded(context: Context, why: String): Boolean {
-        if (active != null) return false
-        val saved = saved(context) ?: return true
-        val adapter = BluetoothStatus.adapter(context)
-        val on = BluetoothStatus.state(adapter) == BluetoothStatus.State.ON
-        val current = adapter?.let { readName(it) }
-        return when (val plan = LePairingRules.restorePlan(saved, current, on)) {
-            LePairingRules.RestorePlan.Nothing -> true
-            LePairingRules.RestorePlan.Forget -> {
-                Log.i(TAG, "$why：车机蓝牙名称已不是临时名称，不用改回，删掉记录")
-                forget(context)
-                true
-            }
-            is LePairingRules.RestorePlan.Rename -> if (adapter != null && setName(adapter, plan.name)) {
-                Log.i(TAG, "$why：车机蓝牙名称已改回原来的")
-                forget(context)
-                true
-            } else {
-                Log.w(TAG, "$why：车机蓝牙名称没能改回去，蓝牙重新打开或下次启动时再试")
-                restoreWhenBluetoothOn(context)
-                false
-            }
-            LePairingRules.RestorePlan.Later -> {
-                Log.i(TAG, "$why：现在改不回车机蓝牙名称（蓝牙关着或读不到名称），之后再试")
-                restoreWhenBluetoothOn(context)
-                false
-            }
-        }
-    }
-
-    /** 本进程里蓝牙打开时再改一次（一次性，改成了就注销）。 */
-    @Synchronized
-    private fun restoreWhenBluetoothOn(context: Context) {
-        if (waitingForBluetooth) return
-        val app = context.applicationContext ?: context
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context?, intent: Intent?) {
-                val state = intent?.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
-                if (state != BluetoothAdapter.STATE_ON) return
-                if (restoreIfNeeded(app, "蓝牙打开了") || saved(app) == null) {
-                    synchronized(this@LePairingNames) { waitingForBluetooth = false }
-                    try {
-                        app.unregisterReceiver(this)
-                    } catch (e: IllegalArgumentException) {
-                        // 已经注销过。
-                    }
-                }
-            }
-        }
-        try {
-            ContextCompat.registerReceiver(
-                app, receiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED,
-            )
-            waitingForBluetooth = true
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "注册不了蓝牙开关的广播：${e.message}")
-        }
+        if (saved(context) == null) return true
+        Log.i(TAG, "$why：OpenHC 不改车机蓝牙名称，清掉旧版本留下的改名记录")
+        forget(context)
+        return true
     }
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)

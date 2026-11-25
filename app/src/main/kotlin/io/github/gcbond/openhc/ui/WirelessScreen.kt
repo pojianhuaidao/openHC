@@ -110,9 +110,6 @@ private fun ColumnScope.ScanContent(state: WirelessUiState, qr: String, actions:
             Spacer(Modifier.height(QrPinLayout.QR_MARGIN.dp))
         }
     }
-    if (state.addressMismatch) {
-        Text(stringResource(R.string.wireless_warning_manual_address), style = UiType.hint, color = Palette.Warn)
-    }
     state.notice?.let {
         Text(wirelessNoticeText(it), style = UiType.hint, color = Palette.Warn, modifier = Modifier.padding(top = 4.dp))
     }
@@ -202,9 +199,6 @@ private fun StatusBody(state: WirelessUiState, identityLoaded: Boolean, wireless
                 description = stringResource(R.string.home_pin_description, pin),
             )
         }
-    }
-    if (state.addressMismatch && state.phase != WirelessPhase.IDLE) {
-        CenteredLine(stringResource(R.string.wireless_warning_manual_address), Palette.Warn)
     }
     // 「只用数据线连接」开着时，卡片本身已经写明了，不再重复这条提示。
     state.notice?.takeUnless { wirelessOff && it == WirelessNotice.WiredOnly }?.let {

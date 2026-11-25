@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.gcbond.openhc.BuildConfig
 import io.github.gcbond.openhc.R
+import io.github.gcbond.openhc.connection.BluetoothChoice
 import io.github.gcbond.openhc.connection.ScreenSpec
 import io.github.gcbond.openhc.settings.AppSettings
 
@@ -48,7 +49,7 @@ private val COLUMN_GAP = 16.dp
 internal fun SettingsScreen(
     settings: AppSettings,
     screen: ScreenSpec,
-    systemBluetoothAddress: String?,
+    bluetooth: BluetoothChoice,
     onBack: () -> Unit,
 ) {
     val wireless = rememberWirelessSettingsState()
@@ -90,13 +91,13 @@ internal fun SettingsScreen(
                                 }
                                 Spacer(Modifier.width(COLUMN_GAP))
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(sectionGap)) {
-                                    SettingsRightColumn(settings, systemBluetoothAddress, wireless)
+                                    SettingsRightColumn(settings, bluetooth, wireless)
                                 }
                             }
                         } else {
                             Column(verticalArrangement = Arrangement.spacedBy(sectionGap)) {
                                 SettingsLeftColumn(settings, screen)
-                                SettingsRightColumn(settings, systemBluetoothAddress, wireless)
+                                SettingsRightColumn(settings, bluetooth, wireless)
                             }
                         }
                         Text(
@@ -127,13 +128,13 @@ private fun SettingsLeftColumn(settings: AppSettings, screen: ScreenSpec) {
 @Composable
 private fun SettingsRightColumn(
     settings: AppSettings,
-    systemBluetoothAddress: String?,
+    bluetooth: BluetoothChoice,
     wireless: WirelessSettingsState,
 ) {
     SettingsGroup(stringResource(R.string.settings_group_connection)) {
         WiredOnlySetting(wireless)
         CarHotspotSetting()
-        BluetoothAddressSection(settings, systemBluetoothAddress)
+        BluetoothAddressSection(bluetooth)
         LePairingSetting()
         UsbAutoConnectSettingsSection()
     }

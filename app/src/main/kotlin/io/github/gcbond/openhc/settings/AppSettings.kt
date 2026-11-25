@@ -21,13 +21,6 @@ class AppSettings(context: Context) {
             ?: DisplayPlan.DEFAULT_UI_SCALE
         set(value) = prefs.edit { putInt(KEY_UI_SCALE, value) }
 
-    /** 用户手填的车机蓝牙地址（原样保存，用的时候再校验）；没填为 null。 */
-    var manualBluetoothAddress: String?
-        get() = prefs.getString(KEY_MANUAL_BT, null)?.takeIf { it.isNotBlank() }
-        set(value) = prefs.edit {
-            if (value.isNullOrBlank()) remove(KEY_MANUAL_BT) else putString(KEY_MANUAL_BT, value.trim())
-        }
-
     /**
      * 应用被「设备接入」拉起过：用户在系统框里同意过用本应用打开手机（勾了「默认」之后系统会自动授权）。
      * 这之后（「插线时不再弹窗」开着时）有线会话先等一会儿看系统会不会自动授权，再自己弹授权框，免掉一个多余的框。
@@ -53,7 +46,6 @@ class AppSettings(context: Context) {
         const val FILE = "openhc-settings"
         const val KEY_FPS = "fps"
         const val KEY_UI_SCALE = "ui_scale_percent"
-        const val KEY_MANUAL_BT = "manual_bluetooth_address"
         const val KEY_USB_ATTACH_ACCEPTED = "usb_attach_accepted"
         const val KEY_NOTIFICATION_ASKED = "notification_permission_asked"
         const val KEY_FULL_SCREEN = "full_screen"

@@ -172,15 +172,6 @@ class WirelessReducerTest {
     }
 
     @Test
-    fun manualAddressWarningLastsForTheAttempt() {
-        var state = run(WirelessSignal.AttemptStarted(1, addressMismatch = true), wireless(WirelessEvent.PairingReady(qr, "135790")))
-        assertTrue(state.addressMismatch)
-        state = run(WirelessSignal.AttemptFinished(WirelessEndCause.UserStop), from = state)
-        assertFalse(state.addressMismatch)
-        assertFalse(run(WirelessSignal.AttemptStarted(2)).addressMismatch)
-    }
-
-    @Test
     fun blockedGoesBackToIdleWithTheProblem() {
         val state = run(WirelessSignal.Blocked(WirelessNotice.BluetoothAddressMissing), from = WirelessUiState(attempt = 2))
         assertEquals(WirelessPhase.IDLE, state.phase)

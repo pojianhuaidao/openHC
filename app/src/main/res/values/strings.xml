@@ -115,14 +115,14 @@
     <string name="settings_fps_hint">帧率高于屏幕刷新率时，画面会隔几秒跳一下。</string>
     <string name="settings_ui_scale">界面大小</string>
     <string name="settings_ui_scale_default">标准</string>
-    <string name="settings_ui_scale_hint">手机界面在车机屏上显得太大（图标、文字偏大，一屏放不下多少内容）时调小。只影响投屏画面，不改车机自己的界面，清晰度和流畅度不变。75% 和 65% 还没在车上试过，排版不对就调回来。下次连接生效。</string>
+    <string name="settings_ui_scale_hint" formatted="false">手机界面在车机屏上显得太大（图标、文字偏大，一屏放不下多少内容）时调小。只影响投屏画面，不改车机自己的界面，清晰度和流畅度不变。75% 和 65% 还没在车上试过，排版不对就调回来。下次连接生效。</string>
     <string name="settings_bt">车机蓝牙地址</string>
-    <string name="settings_bt_current_property">当前使用：%1$s（读自车机系统）</string>
-    <string name="settings_bt_current_manual">当前使用：%1$s（手动填写）</string>
-    <string name="settings_bt_current_unavailable">当前：没有取到，按 02:00:00:00:00:00 处理（有线照样能连）</string>
-    <string name="settings_bt_manual_label">手动填写（格式 AA:BB:CC:DD:EE:FF）</string>
-    <string name="settings_bt_invalid">格式不对，或者是占位地址</string>
-    <string name="settings_bt_hint">有线连接：手填了有效地址时优先用手填的，清空就改用车机系统里读到的。无线连接：车机系统里读得到地址时一律用系统的（手机要拿它直接连车机蓝牙，必须是真地址），读不到才用手填的。地址变了，手机会把车机当成另一台车，需要重新输入连接码配对。</string>
+    <string name="settings_bt_source_file">自动读自车机：%1$s（车机自己写的蓝牙地址文件）</string>
+    <string name="settings_bt_source_property">自动读自车机：%1$s（车机系统属性）</string>
+    <string name="settings_bt_source_adapter">自动读自车机：%1$s（蓝牙适配器）</string>
+    <string name="settings_bt_source_cache">自动读自车机：%1$s（上次读到的，这次暂时读不出来）</string>
+    <string name="settings_bt_current_unavailable">没有取到车机蓝牙地址（蓝牙关着或系统不让读）。有线照样能连；无线要等读到地址才能用，先打开车机蓝牙再进这个页面。</string>
+    <string name="settings_bt_hint">地址是自动读的，不用填：先读车机自己写的地址文件，再读车机系统属性，最后问蓝牙适配器。地址读错了手机会把车机当成另一台车，所以不给手填。换过车机或地址变了，手机会当成新设备，需要重新输入连接码配对。</string>
 
     <!-- 通知 -->
     <string name="notification_channel_name">投屏连接</string>

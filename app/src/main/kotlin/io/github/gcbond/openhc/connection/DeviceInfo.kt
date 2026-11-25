@@ -11,6 +11,7 @@ import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
 import io.github.gcbond.openhc.platform.media.DisplayRefreshRate
+import java.io.File
 import java.net.NetworkInterface
 import java.util.Locale
 
@@ -48,16 +49,89 @@ internal object DeviceInfo {
      * 每个候选地址都要过 [BluetoothAddressPolicy.normalize]（挡掉占位、格式不对），并挡掉「本地管理」位为 1
      * 的地址——那是软件编出来的（网卡的随机地址），不是车的真实蓝牙地址。
      */
-    fun localBluetoothAddress(context: Context): String? {
+    /** 读本机（车机）蓝牙地址，读不到返回 null；所有办法都读不到时退回上次读到的值。 */
+    fun localBluetoothAddress(context: Context): String? = localBluetoothAddressChoice(context).address
+
+    /**
+     * 读本机（车机）蓝牙地址，并说明是从哪儿读到的（界面按这个显示来源）。
+     *
+     * 按可靠性从高到低：
+     * 1. **车机自己写的地址文件**：`bt.bdaddr_path` 属性指向的文件（宏普达 7870 是 `/mnt/vendor/btmac.txt`，
+     *    读不到再读 `/data/btmac.txt`）。这是 vendor 的蓝牙 HAL 开机时用的那一份，就是车机的出厂地址。
+     * 2. **系统属性**（`persist.sys.bt_addr`、`ro.boot.btmacaddr` 等）。
+     * 3. **蓝牙适配器**：安卓 11（30）及以下 `getAddress()` 还给真地址；安卓 12（31）起公开接口只给占位值，
+     *    只能走 Secure 设置、系统内部接口（安卓 13 上 `getIdentityAddress()`）；再不行看网卡。
+     * 4. 上次读到的值（缓存）。
+     *
+     * 每个候选地址都要过 [BluetoothAddressPolicy.normalize]（挡掉占位、格式不对），并挡掉「本地管理」位为 1
+     * 的地址——那是软件编出来的（网卡的随机地址），不是车的真实蓝牙地址。
+     */
+    fun localBluetoothAddressChoice(context: Context): BluetoothChoice {
+        btmacFileAddress()?.let { return BluetoothChoice(remember(context, it), BluetoothSource.BTMAC_FILE) }
         val sdk = Build.VERSION.SDK_INT
         if (sdk < ANDROID_12) {
-            probe("蓝牙适配器（公开接口）") { publicAdapterAddress() }?.let { return remember(context, it) }
+            probe("蓝牙适配器（公开接口）") { publicAdapterAddress() }
+                ?.let { return BluetoothChoice(remember(context, it), BluetoothSource.ADAPTER) }
         }
-        probe("系统属性") { propertyAddress() }?.let { return remember(context, it) }
-        probe("Secure 设置") { secureAddress(context) }?.let { return remember(context, it) }
-        probe("蓝牙服务（内部接口）") { serviceAddress(sdk) }?.let { return remember(context, it) }
-        probe("网卡地址") { interfaceAddress() }?.let { return remember(context, it) }
-        return cached(context)
+        probe("系统属性") { propertyAddress() }
+            ?.let { return BluetoothChoice(remember(context, it), BluetoothSource.SYSTEM_PROPERTY) }
+        probe("Secure 设置") { secureAddress(context) }
+            ?.let { return BluetoothChoice(remember(context, it), BluetoothSource.ADAPTER) }
+        probe("蓝牙服务（内部接口）") { serviceAddress(sdk) }
+            ?.let { return BluetoothChoice(remember(context, it), BluetoothSource.ADAPTER) }
+        probe("网卡地址") { interfaceAddress() }
+            ?.let { return BluetoothChoice(remember(context, it), BluetoothSource.ADAPTER) }
+        cached(context)?.let { return BluetoothChoice(it, BluetoothSource.CACHE) }
+        return BluetoothChoice(null, BluetoothSource.UNAVAILABLE)
+    }
+
+    /**
+     * 车机自己写在文件里的出厂蓝牙地址：先看 `bt.bdaddr_path` 这类属性指向的路径，再试 [BluetoothAddressPolicy.BTMAC_FILES]。
+     * 文件里一般就一行地址。读不到（没有权限、文件不在、内容是占位值）返回 null，交给后面的办法。
+     */
+    private fun btmacFileAddress(): String? {
+        val paths = LinkedHashSet<String>()
+        for (key in BluetoothAddressPolicy.BTMAC_FILE_PROPERTY_KEYS) {
+            systemProperty(key)?.trim()?.takeIf { it.isNotEmpty() }?.let { paths.add(it) }
+        }
+        paths.addAll(BluetoothAddressPolicy.BTMAC_FILES)
+        for (path in paths) {
+            val text = try {
+                val file = File(path)
+                if (!file.isFile) {
+                    Log.i(TAG, "取车机蓝牙地址：$path 不在，跳过")
+                    continue
+                }
+                file.readText()
+            } catch (e: SecurityException) {
+                Log.i(TAG, "取车机蓝牙地址：没有权限读 $path，跳过")
+                continue
+            } catch (e: Exception) {
+                Log.i(TAG, "取车机蓝牙地址：读 $path 失败（${e.javaClass.simpleName}），跳过")
+                continue
+            }
+            val address = BluetoothAddressPolicy.parseAddressFile(text)
+            if (address == null) {
+                Log.i(TAG, "取车机蓝牙地址：$path 里没有能认的地址，跳过")
+                continue
+            }
+            if (BluetoothAddressPolicy.isLocallyAdministered(address)) {
+                Log.i(TAG, "取车机蓝牙地址：$path 里是本地管理地址（$address），不当真")
+                continue
+            }
+            Log.i(TAG, "取车机蓝牙地址：车机的蓝牙地址文件 $path 读到 $address")
+            return address
+        }
+        return null
+    }
+
+    /** 读一个系统属性（`android.os.SystemProperties` 是隐藏类，反射调；拦了就当没有）。 */
+    @SuppressLint("PrivateApi")
+    private fun systemProperty(key: String): String? = try {
+        val get = Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
+        get.invoke(null, key) as? String
+    } catch (e: Exception) {
+        null
     }
 
     /** 跑一个候选来源：读、校验、记日志；不合格返回 null，让调用方试下一个。 */
