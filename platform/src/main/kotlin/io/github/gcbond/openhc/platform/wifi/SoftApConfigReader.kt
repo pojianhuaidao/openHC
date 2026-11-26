@@ -253,7 +253,11 @@ object SoftApConfigReader {
             val strings = LinkedHashMap<String, String>()
             XML_STRING.findAll(text).forEach { strings[it.groupValues[1]] = it.groupValues[2] }
             // 频段在 xml 里是 `<int name="Band" value="1" />`，跟字符串字段放进同一张表，取值时不用再分。
-            XML_INT.findAll(text).forEach { strings.putIfAbsent(it.groupValues[1], it.groupValues[2]) }
+            // 不用 putIfAbsent：minSdk 23 上它是 API 24 才有的方法，Lint 会拦。
+            XML_INT.findAll(text).forEach { match ->
+                val key = match.groupValues[1]
+                if (!strings.containsKey(key)) strings[key] = match.groupValues[2]
+            }
             if (strings.isEmpty()) {
                 // softap.conf 那种 `key=value` 的写法。
                 for (line in text.lineSequence()) {
