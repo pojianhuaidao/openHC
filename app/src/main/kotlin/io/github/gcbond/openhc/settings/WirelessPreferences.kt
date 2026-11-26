@@ -10,6 +10,7 @@ import io.github.gcbond.openhc.platform.wifi.WifiBand
  * 任意线程可读写。
  */
 class WirelessPreferences(context: Context) {
+    private val appContext = context.applicationContext
     private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
     /**
@@ -62,14 +63,33 @@ class WirelessPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_CAR_HOTSPOT_5G, true)
         set(value) = prefs.edit { putBoolean(KEY_CAR_HOTSPOT_5G, value) }
 
-    /** 下一次无线连接用的车机自带热点；没选这种方式、或名称密码没填时为 null。 */
+    /**
+     * 下一次无线连接用的车机自带热点；没选这种方式、又读不到车机热点时为 null。
+     *
+     * 设置里填了名称和密码就用填的；没填就直接读车机系统里保存的热点配置（[CarHotspotAutoReader]，只读不改车机设置），
+     * 车主不用手填。第一次还没读到时后台读一次，这次连接按没填处理，再点一次开始就生效。
+     */
     fun carHotspotSettings(): CarHotspotSettings? {
         if (!carHotspot) return null
+        manualCarHotspotSettings()?.let { return it }
+        val auto = CarHotspotAutoReader.cached()
+        if (auto == null) {
+            CarHotspotAutoReader.warmUp(appContext)
+            return null
+        }
+        if (auto.networkName.isEmpty()) return null
+        return CarHotspotSettings(auto.networkName, auto.passphrase, auto.band ?: defaultHotspotBand())
+    }
+
+    /** 设置里手工填的车机热点；名称或密码没填都算没填（手填的按有密码的热点处理）。 */
+    private fun manualCarHotspotSettings(): CarHotspotSettings? {
         val name = carHotspotName
         val password = carHotspotPassword
         if (name.isEmpty() || password.isEmpty()) return null
-        return CarHotspotSettings(name, password, if (carHotspotFiveGhz) WifiBand.GHZ_5 else WifiBand.GHZ_2)
+        return CarHotspotSettings(name, password, defaultHotspotBand())
     }
+
+    private fun defaultHotspotBand(): WifiBand = if (carHotspotFiveGhz) WifiBand.GHZ_5 else WifiBand.GHZ_2
 
     /** 用无线连成功过（投屏开始过）的手机的蓝牙地址（大写），最近连成功的在最后。「自动连接手机」只拨这些手机。 */
     val knownPhoneList: List<String>

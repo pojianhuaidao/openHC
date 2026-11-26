@@ -10,6 +10,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,7 +24,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.gcbond.openhc.OpenHcApp
 import io.github.gcbond.openhc.R
+import io.github.gcbond.openhc.settings.CarHotspotAutoReader
 import io.github.gcbond.openhc.settings.WirelessPreferences
+import kotlinx.coroutines.delay
 
 /**
  * 无线连接的两项设置在设置页里分在两组：「连接方式」里是只用数据线连接，「启动」里是自动连接手机。切换立即生效。
@@ -161,9 +164,26 @@ internal fun WirelessModeSetting(state: WirelessSettingsState) {
 }
 
 
-/** 车机自带热点的名称、密码（输入即保存，密码显示成圆点；宽屏时并排）和频段。 */
+/**
+ * 车机自带热点的名称、密码（输入即保存，密码显示成圆点；宽屏时并排）和频段。
+ *
+ * 两栏留空时不用车主填：连接时自动读车机系统里保存的热点名和密码（[CarHotspotAutoReader]），这里顺手读出来显示一下。
+ */
 @Composable
 private fun CarHotspotFields(state: WirelessSettingsState) {
+    val context = LocalContext.current
+    var detected by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        CarHotspotAutoReader.warmUp(context)
+        repeat(20) {
+            val name = CarHotspotAutoReader.cached()?.networkName
+            if (!name.isNullOrEmpty()) {
+                detected = name
+                return@LaunchedEffect
+            }
+            delay(150)
+        }
+    }
     GroupRow(spacing = 8.dp) {
         val name: @Composable (Modifier) -> Unit = { modifier ->
             OutlinedTextField(
@@ -200,6 +220,7 @@ private fun CarHotspotFields(state: WirelessSettingsState) {
         }
         if (state.carHotspotName.isEmpty() || state.carHotspotPassword.isEmpty()) {
             RowNote(stringResource(R.string.settings_car_hotspot_missing))
+            detected?.let { RowNote(stringResource(R.string.settings_car_hotspot_detected, it), warn = false) }
         }
     }
     ChoiceRow(

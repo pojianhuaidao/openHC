@@ -4,6 +4,8 @@ import android.app.Application
 import io.github.gcbond.openhc.connection.ConnectionController
 import io.github.gcbond.openhc.connection.Phase
 import io.github.gcbond.openhc.diagnostics.LogRecorder
+import io.github.gcbond.openhc.settings.CarHotspotAutoReader
+import io.github.gcbond.openhc.settings.WirelessPreferences
 import io.github.gcbond.openhc.startup.BootStart
 import io.github.gcbond.openhc.startup.ProjectionSurfacer
 import io.github.gcbond.openhc.wireless.LePairingNames
@@ -68,6 +70,13 @@ class OpenHcApp : Application() {
         scanPause.recover("应用启动")
         // 上次自动打开的车机热点没来得及关：现在关掉。
         carHotspotAuto.recover("应用启动")
+        // 无线方式选了「车机自带热点」、设置里又没填全名称密码：先把车机热点读进缓存，连接时不用等。
+        val wirelessPrefs = WirelessPreferences(this)
+        if (wirelessPrefs.carHotspot &&
+            (wirelessPrefs.carHotspotName.isEmpty() || wirelessPrefs.carHotspotPassword.isEmpty())
+        ) {
+            CarHotspotAutoReader.warmUp(this)
+        }
     }
 
     private companion object {

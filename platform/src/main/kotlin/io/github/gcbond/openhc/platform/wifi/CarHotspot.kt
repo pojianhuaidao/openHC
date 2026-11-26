@@ -6,7 +6,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
 
-/** 车主在设置里填的车机自带热点：名称、密码、频段。toString 不含名称和密码。 */
+/** 车机自带热点：名称、密码、频段（设置里填的，或从车机系统里读到的）。toString 不含名称和密码。 */
 class CarHotspotSettings(val networkName: String, val passphrase: String, val band: WifiBand) {
     override fun toString() = "CarHotspotSettings(${band.label}，网络名与密码不显示)"
 }
@@ -23,12 +23,13 @@ interface CarHotspotSwitch {
 }
 
 /**
- * 用车机自带的热点（车主在车机设置里打开、在 OpenHC 里填名称和密码）给手机加入，不开本地热点。用法同 [LocalHotspotHandle]。
+ * 用车机自带的热点（车主在车机设置里打开；名称和密码没在 OpenHC 里填时，直接从车机系统里读）给手机加入，不开本地热点。
+ * 用法同 [LocalHotspotHandle]。
  *
  * 普通应用开不了、也读不到系统的热点配置，所以：
  * - 热点要车主自己先开着，或者给了 [switch]（设置里打开了「自动打开车机热点」）由它先打开。[start] 后在 [FIND_WAIT_MS]
  *   内找开着的热点网卡（[LocalHotspotRules.pickInterface]，优先认打开前后新出现的地址），找不到就明说；
- * - 名称、密码用车主填的；BSSID 读热点网卡的硬件地址，读不到（安卓 11 起）由它的 IPv6 链路本地地址反推
+ * - 名称、密码用 [CarHotspotSettings] 里的（设置里填的，或从车机系统读到的）；BSSID 读热点网卡的硬件地址，读不到（安卓 11 起）由它的 IPv6 链路本地地址反推
  *   （[LocalHotspotRules.pickBssid]）；手机按 BSSID 找网，地址不对不加入；
  * - 频率按车主选的频段报常用信道（[LocalHotspotRules.estimateFrequency]）：同一频段内信道报错了手机还能自己找到（2026-11 实车）。
  * - 车主自己开的热点 [stop] 不关；[switch] 打开的由它在 [stop] 时关掉。开着期间每 [WATCH_MS] 看一次网卡上的地址还在不在，
