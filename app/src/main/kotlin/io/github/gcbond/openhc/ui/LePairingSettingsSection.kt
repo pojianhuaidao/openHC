@@ -120,10 +120,10 @@ private fun pairingMessage(status: LePairingStatus): String {
     val detail = status.detail ?: stringResource(R.string.le_pair_reason_unknown)
     return when (status.stage) {
         LePairingStage.PREPARING -> stringResource(R.string.le_pair_preparing)
-        LePairingStage.ADVERTISING -> stringResource(R.string.le_pair_advertising, name)
+        LePairingStage.ADVERTISING -> stringResource(R.string.le_pair_advertising)
         LePairingStage.BONDING -> stringResource(R.string.le_pair_bonding)
         LePairingStage.PAIRED -> stringResource(R.string.le_pair_paired)
-        LePairingStage.BOND_FAILED -> stringResource(R.string.le_pair_bond_failed, name)
+        LePairingStage.BOND_FAILED -> stringResource(R.string.le_pair_bond_failed)
         LePairingStage.EXPIRED -> stringResource(R.string.le_pair_expired)
         LePairingStage.FAILED -> when (status.failure) {
             LePairingFailure.NO_BLUETOOTH -> stringResource(R.string.le_pair_failed_no_bluetooth)
