@@ -11,6 +11,7 @@ import io.github.gcbond.openhc.BuildConfig
 import io.github.gcbond.openhc.IdentityLoader
 import io.github.gcbond.openhc.connection.DeviceInfo
 import io.github.gcbond.openhc.connection.UsbAutoConnect
+import io.github.gcbond.openhc.identity.BuildStamp
 import io.github.gcbond.openhc.settings.AppSettings
 import io.github.gcbond.openhc.settings.WirelessPreferences
 import io.github.gcbond.openhc.startup.BootStart
@@ -124,7 +125,8 @@ internal object DiagnosticsExport {
             "固件" to Build.DISPLAY,
             "屏幕" to "${metrics.widthPixels}x${metrics.heightPixels}，${metrics.densityDpi} dpi",
             "界面大小" to "${AppSettings(app).uiScalePercent}%",
-            "连接参数" to if (IdentityLoader.load(app) is IdentityLoader.Result.Loaded) "已带" else "缺",
+            "连接参数" to identityFact(app),
+            "这一份安装包" to BuildStamp.of(app),
             "系统读得到车机蓝牙地址" to yesNo(DeviceInfo.localBluetoothAddress(app) != null),
             "只用数据线连接" to yesNo(wireless.wiredOnly),
             "无线方式" to "车机自带热点（固定）",
@@ -136,6 +138,16 @@ internal object DiagnosticsExport {
             "悬浮窗权限" to yesNo(BootStart.canDrawOverlays(app)),
             "无线缺的权限" to if (missing.isEmpty()) "无" else missing.joinToString("、") { it.substringAfterLast('.') },
         )
+    }
+
+    /**
+     * 连接参数有没有打进来：只报结论和字节数，不报内容。
+     * 「缺」说明这份安装包里没有 assets/openhc-identity.json；「不能用」后面跟的原因不含密钥。
+     */
+    private fun identityFact(app: Context): String = when (val loaded = IdentityLoader.load(app)) {
+        is IdentityLoader.Result.Loaded -> "已带"
+        IdentityLoader.Result.Missing -> "缺（这份安装包里没有 assets/openhc-identity.json）"
+        is IdentityLoader.Result.Invalid -> "不能用（${loaded.reason}）"
     }
 
     /** 车机热点配置从哪来的（不含名称与密码）。 */
