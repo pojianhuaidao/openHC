@@ -60,6 +60,50 @@ class BluetoothAddressPolicyTest {
     }
 
     @Test
+    fun parsesAddressInMessyFileContent() {
+        // 厂商常见的几种写法：带 BTMAC= 前缀、地址不在第一行、前面有二进制头、键值混排。
+        assertEquals(fromFile, BluetoothAddressPolicy.parseAddressFile("BTMAC=$fromFile"))
+        assertEquals(fromFile, BluetoothAddressPolicy.parseAddressFile("btmac = $fromFile\r\n"))
+        assertEquals(fromFile, BluetoothAddressPolicy.parseAddressFile("# factory mac\n$fromFile\n"))
+        assertEquals(fromFile, BluetoothAddressPolicy.parseAddressFile("name=abc\nmac=$fromFile\nversion=3"))
+        assertEquals(fromFile, BluetoothAddressPolicy.parseAddressFile("\u0000\u0001\u0002$fromFile\u0003"))
+        assertEquals(fromFile, BluetoothAddressPolicy.parseAddressFile("0x${fromFile.replace(":", "")}"))
+        // 占位值在前、真地址在后：跳过占位值取后面的。
+        assertEquals(fromFile, BluetoothAddressPolicy.parseAddressFile("ff:ff:ff:ff:ff:ff\n$fromFile\n"))
+    }
+
+    @Test
+    fun scansTheExtraBtmacFileLocations() {
+        for (path in listOf(
+            "/mnt/vendor/btmac.txt", "/data/btmac.txt", "/vendor/btmac.txt",
+            "/odm/etc/btmac.txt", "/data/vendor/bt/btmac.txt", "/mnt/vendor/persist/btmac.txt",
+        )) {
+            assertEquals(true, path in BluetoothAddressPolicy.BTMAC_FILES, path)
+        }
+        for (key in listOf("ro.bt.bdaddr_path", "vendor.bt.bdaddr_path", "persist.vendor.bt.bdaddr")) {
+            assertEquals(true, key in BluetoothAddressPolicy.BTMAC_FILE_PROPERTY_KEYS, key)
+        }
+    }
+
+    @Test
+    fun ranksAddressPropertyNames() {
+        // 全量枚举时按 key 像不像本机地址排序：带 mac / bdaddr 的最先，厂商命名空间其次。
+        val names = listOf(
+            "persist.sys.bluetooth_name",
+            "persist.syu.bt_name",
+            "sys.lsecbt.mac",
+            "bt.bdaddr_path",
+        )
+        assertEquals(true, BluetoothAddressPolicy.looksLikeAddressProperty("sys.lsecbt.mac"))
+        assertEquals(true, BluetoothAddressPolicy.looksLikeAddressProperty("persist.fyt.bt_mac"))
+        assertEquals(false, BluetoothAddressPolicy.looksLikeAddressProperty("ro.build.date"))
+        assertEquals(
+            listOf("bt.bdaddr_path", "sys.lsecbt.mac", "persist.syu.bt_name", "persist.sys.bluetooth_name"),
+            names.sortedBy { BluetoothAddressPolicy.propertyKeyRank(it) },
+        )
+    }
+
+    @Test
     fun locallyAdministeredBitIsDetected() {
         assertEquals(true, BluetoothAddressPolicy.isLocallyAdministered("02:12:34:56:78:9A"))
         assertEquals(true, BluetoothAddressPolicy.isLocallyAdministered("06:11:22:33:44:55"))

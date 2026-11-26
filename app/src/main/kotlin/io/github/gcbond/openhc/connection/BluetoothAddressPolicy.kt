@@ -1,6 +1,7 @@
 package io.github.gcbond.openhc.connection
 
 import io.github.gcbond.openhc.core.common.identity.BluetoothAddress
+import java.util.Locale
 
 /** 车机蓝牙地址是从哪儿读到的。 */
 enum class BluetoothSource {
@@ -46,10 +47,23 @@ object BluetoothAddressPolicy {
         "bt.bdaddr_path",
         "persist.vendor.bt.bdaddr_path",
         "ro.vendor.bt.bdaddr_path",
+        "ro.bt.bdaddr_path",
+        "vendor.bt.bdaddr_path",
+        "persist.vendor.bt.bdaddr",
     )
 
-    /** 拿不到属性（或被系统拦了）时按顺序试的默认位置，和 vendor 里那份配置的目的地一致。 */
-    val BTMAC_FILES = listOf("/mnt/vendor/btmac.txt", "/data/btmac.txt")
+    /**
+     * 拿不到属性（或被系统拦了）时按顺序试的默认位置：前两个和 AOSP 蓝牙栈的目的地一致，
+     * 后面几个是 vendor / odm 分区上放出厂地址的常见位置。
+     */
+    val BTMAC_FILES = listOf(
+        "/mnt/vendor/btmac.txt",
+        "/data/btmac.txt",
+        "/vendor/btmac.txt",
+        "/odm/etc/btmac.txt",
+        "/data/vendor/bt/btmac.txt",
+        "/mnt/vendor/persist/btmac.txt",
+    )
 
     /** 全 0、全 F：属性没初始化或读错了。 */
     private val INVALID = setOf("00:00:00:00:00:00", "FF:FF:FF:FF:FF:FF", BluetoothAddress.UNAVAILABLE)
@@ -64,22 +78,63 @@ object BluetoothAddressPolicy {
         return BluetoothChoice(null, BluetoothSource.UNAVAILABLE)
     }
 
+    /** 文本里出现的蓝牙地址：6 组两位十六进制，用 `:` 或 `-` 隔开，前后不能紧贴别的十六进制字符。 */
+    private val MAC_IN_TEXT = Regex("(?i)(?<![0-9a-f])[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}(?![0-9a-f])")
+
     /**
-     * 蓝牙地址文件的内容 → 地址。文件里一般就一行 `AA:BB:CC:DD:EE:FF`；也兼容 `0x` 前缀、不带分隔的 12 位十六进制、
-     * 行尾注释、`\r\n` 和 UTF-8 BOM。认不出来返回 null。
+     * 蓝牙地址文件的内容 → 地址。
+     *
+     * 不假设文件里只有一行纯地址：厂商常写成 `BTMAC=AA:BB:CC:DD:EE:FF`，也可能前面有注释、有二进制头、
+     * 地址在第 2 行、或整个文件是 NVRAM dump。所以先按全文正则找第一个能认的地址；找不到再把每行当单值试
+     * （兼容不带分隔的 12 位十六进制、`0x` 前缀、行尾 `#` 注释）。`\r\n` 和 UTF-8 BOM 一并兼容。
+     * 认不出来返回 null。
      */
     fun parseAddressFile(text: String?): String? {
-        val body = text?.removePrefix("\uFEFF")?.trim().orEmpty()
-        if (body.isEmpty()) return null
-        val line = body.lineSequence().firstOrNull { it.isNotBlank() } ?: return null
-        val token = line.substringBefore('#').trim()
-        if (token.isEmpty()) return null
-        return normalize(token) ?: normalize(token.removePrefix("0x").removePrefix("0X"))
+        val body = text?.removePrefix("\uFEFF").orEmpty()
+        if (body.isBlank()) return null
+        for (match in MAC_IN_TEXT.findAll(body)) {
+            normalize(match.value)?.let { return it }
+        }
+        for (line in body.lineSequence()) {
+            val token = line.substringBefore('#').substringBefore(';').trim()
+            if (token.isEmpty()) continue
+            normalize(token)?.let { return it }
+            normalize(token.removePrefix("0x").removePrefix("0X"))?.let { return it }
+        }
+        return null
     }
 
-    /** 第一个字节的「本地管理」位为 1：这类地址是软件编出来的，不会是蓝牙芯片的出厂地址。 */
+    /**
+     * 第一个字节的「本地管理」位为 1：这类地址一般是软件编出来的（网卡随机地址）。
+     *
+     * 但车机的出厂地址是厂商写死的，这一位为 1 并不代表它是假的，所以**不再用它否决候选**，
+     * 只在多个候选择优时把这类地址排后面（见 [propertyKeyRank] 的调用方）。
+     */
     fun isLocallyAdministered(address: String): Boolean =
         BluetoothAddress.parse(address)[0].toInt() and 0x02 != 0
+
+    /** 全量枚举系统属性时，只看 key 里带这些词的项。 */
+    private val ADDRESS_PROPERTY_HINTS = Regex("(?i)bt|blue|bdaddr|lsec|syu|fyt")
+
+    /** 属性名是否可能放的是蓝牙地址（全量枚举的第一步筛选）。 */
+    fun looksLikeAddressProperty(key: String): Boolean = ADDRESS_PROPERTY_HINTS.containsMatchIn(key)
+
+    /**
+     * 属性名像「本机蓝牙地址」的程度，越小越像，同级再按值是否本地管理地址排。
+     *
+     * 这么排序是为了不用预先知道具体属性名：宏普达 7870（FYT/SYU 平台）上很可能是 `sys.lsecbt.*` /
+     * `persist.syu.bt*`，AOSP 上则是 `bt.bdaddr_path` 那一套。
+     */
+    fun propertyKeyRank(key: String): Int {
+        val lower = key.lowercase(Locale.US)
+        return when {
+            "btmac" in lower || "bdaddr" in lower -> 0
+            lower.endsWith(".mac") || lower.endsWith("_mac") || lower.endsWith(".macaddr") -> 1
+            ("bt" in lower || "blue" in lower) && "addr" in lower -> 2
+            "lsec" in lower || "syu" in lower || "fyt" in lower -> 3
+            else -> 4
+        }
+    }
 
     /**
      * 整理成 `AA:BB:CC:DD:EE:FF`：接受冒号或 `-` 分隔、大小写，也接受不带分隔的 12 位十六进制；
