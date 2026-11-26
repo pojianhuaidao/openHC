@@ -10,6 +10,10 @@ import io.github.gcbond.openhc.core.session.WirelessRunnerBridge
 import io.github.gcbond.openhc.platform.bluetooth.RfcommClient
 import io.github.gcbond.openhc.platform.bluetooth.RfcommEndpoint
 import io.github.gcbond.openhc.platform.bluetooth.RfcommEvents
+import io.github.gcbond.openhc.core.nearby.WifiMode
+import io.github.gcbond.openhc.platform.wifi.DirectGroup
+import io.github.gcbond.openhc.platform.wifi.DirectGroupEvents
+import io.github.gcbond.openhc.platform.wifi.DirectMacSource
 import io.github.gcbond.openhc.platform.wifi.HotspotMacSource
 import io.github.gcbond.openhc.platform.wifi.LocalHotspot
 import io.github.gcbond.openhc.platform.wifi.LocalHotspotEvents
@@ -52,13 +56,10 @@ internal class RunnerResults : WirelessResults {
 }
 
 /**
- * 无线会话的平台动作执行器：[WirelessRunnerBridge] 交出的蓝牙、WiFi 动作在这里接到平台层（RFCOMM 监听、车机自带热点），
+ * 无线会话的平台动作执行器：[WirelessRunnerBridge] 交出的蓝牙、WiFi 动作在这里接到平台层（RFCOMM 监听、本地热点），
  * 结果按会话给的 id 经 [results] 交回；无线事件转给 [onEvent]。
  *
- * WiFi 只有一条路：接车主在车机设置里开好的热点（[io.github.gcbond.openhc.platform.wifi.CarHotspot]），
- * 本应用不再开本地热点，也不再建 WiFi 直连组。
- *
- * - [execute] 在协议线程上调用，不阻塞：开监听、找车机热点、写都交给平台层自己的线程。
+ * - [execute] 在协议线程上调用，不阻塞：开监听、开热点、写都交给平台层自己的线程。
  * - 先把监听、连接、热点登记进表再让平台层开始，平台层报上来的结果按 id 查表，已经关掉的直接丢掉。
  *   同一个平台对象的回调在它自己的线程上按顺序发生，结果经执行器的队列按同样的顺序交回会话。
  * - 会话收尾时会对每个资源发关闭；执行器意外退出时没有，调度方最后调 [closeAll] 兜底。
@@ -69,8 +70,9 @@ internal class WirelessPlatformExecutor(
     private val openRfcomm: (serviceName: String, uuid: UUID, events: RfcommEvents) -> RfcommEndpoint,
     /** 车机主动连手机（车机主动回连）：[channel] 不为 null 时先按通道号直连，否则按 [uuid] 查 SDP。 */
     private val dialRfcomm: (address: String, uuid: UUID, channel: Int?, events: RfcommClient.Events) -> RfcommEndpoint,
-    /** 会话要的网络：固定接车机自带热点（车主自己开的那个），本应用不开热点、也不建 WiFi 直连组。 */
     private val startHotspot: (LocalHotspotEvents) -> LocalHotspotHandle,
+    /** 不为 null 时会话要的网络改建 WiFi 直连组（设置里「无线方式」选了直连）。 */
+    private val startDirect: ((DirectGroupEvents) -> LocalHotspotHandle)? = null,
     private val results: WirelessResults,
     private val onEvent: (WirelessEvent) -> Unit,
     private val log: (String) -> Unit,
@@ -87,6 +89,10 @@ internal class WirelessPlatformExecutor(
     @Volatile
     private var readyHotspot: LocalHotspot? = null
 
+    /** 建好的直连组（日志用）。 */
+    @Volatile
+    private var readyDirect: DirectGroup? = null
+
     /** 桥接的平台回调。 */
     fun execute(output: WirelessOutput) {
         when (output) {
@@ -94,11 +100,19 @@ internal class WirelessPlatformExecutor(
             is WirelessAction.ConnectRfcomm -> dial(output)
             is WirelessAction.RfcommWrite -> write(output)
             is WirelessAction.RfcommClose -> closeRfcomm(output.id)
-            // 会话要的网络只有一种：连车机自带热点（车主在车机设置里开好的），不再自己开热点、也不再建 WiFi 直连组。
-            is WirelessAction.StartWifiNetwork -> startCarHotspot(output.id)
+            is WirelessAction.StartWifiNetwork -> {
+                val direct = startDirect
+                if (direct != null) startDirectGroup(output.id, direct) else startLocalHotspot(output.id)
+            }
             is WirelessAction.StopWifiNetwork -> stopHotspot(output.id)
             is WirelessEvent -> {
-                if (output is WirelessEvent.ConnectionInfoSent) {
+                if (output is WirelessEvent.ConnectionInfoSent && output.channel == null) {
+                    val group = readyDirect
+                    log(
+                        "连接串已发给手机（端口 ${output.port}，直连格式），等手机加入直连组（以手机连上 TCP 端口为准）" +
+                            "（手机报的 MAC ${MacText.mask(output.phoneMac)}；组在 ${group?.frequencyMhz ?: "?"} MHz，${group?.frequencySource ?: "来源未知"}）",
+                    )
+                } else if (output is WirelessEvent.ConnectionInfoSent) {
                     log(
                         "连接串已发给手机（端口 ${output.port}），等手机连上车机热点（以手机连上 TCP 端口为准，热点看不到终端列表）" +
                             "（手机报的 MAC ${MacText.mask(output.phoneMac)}）",
@@ -250,11 +264,8 @@ internal class WirelessPlatformExecutor(
 
     // ---------------------------------------------------------------- WiFi
 
-    /**
-     * 连车机自带热点：热点是车主在车机设置里开好的，名称、密码来自系统里配好的值，频率按频段推测（[CarHotspot]）。
-     * 本应用不开关它、也不改它的名称；会话在手机认证通过后才要网络。
-     */
-    private fun startCarHotspot(id: Int) {
+    /** 开热点：名称、密码、频率都由系统定，开好后交回实际值（频率多半是推测值）。会话在手机认证通过后才要热点。 */
+    private fun startLocalHotspot(id: Int) {
         val events = object : LocalHotspotEvents {
             override fun onReady(hotspot: LocalHotspot) = ifHotspot(id) {
                 if (!hotspot.frequencySource.verified) {
@@ -278,14 +289,40 @@ internal class WirelessPlatformExecutor(
         val handle = startHotspot(events)
         synchronized(lock) { if (!closed) hotspots[id] = handle }
         if (isClosed()) return handle.stop()
-        log("开始找车机自带热点（手机已经认证通过）")
+        log("开始开热点（手机已经认证通过）")
         handle.start()
     }
 
     private fun stopHotspot(id: Int) {
         val handle = synchronized(lock) { hotspots.remove(id) } ?: return
-        log("不再用车机自带热点（热点是车主的，不关）")
+        log(if (startDirect != null) "拆掉直连组" else "关掉热点")
         handle.stop()
+    }
+
+    /** 建直连组：建好后交回组名、口令、频率（安卓 6～9 上频率是指定的信道）；连接串用直连格式。 */
+    private fun startDirectGroup(id: Int, factory: (DirectGroupEvents) -> LocalHotspotHandle) {
+        val events = object : DirectGroupEvents {
+            override fun onReady(group: DirectGroup) = ifHotspot(id) {
+                if (group.macSource == DirectMacSource.PLACEHOLDER) log("读不到直连网卡的真实 MAC，连接串里的组主 MAC 用占位值")
+                readyDirect = group
+                results.onWifiNetworkReady(
+                    id,
+                    WifiNetwork(group.localIp, group.networkName, group.ownerMac, group.passphrase, group.frequencyMhz, WifiMode.DIRECT),
+                )
+            }
+
+            override fun onFailed(message: String) = ifHotspot(id) { results.onIoError(id, message) }
+
+            override fun onLost(message: String) = ifHotspot(id) {
+                log(message)
+                results.onClosed(id)
+            }
+        }
+        val handle = factory(events)
+        synchronized(lock) { if (!closed) hotspots[id] = handle }
+        if (isClosed()) return handle.stop()
+        log("开始建直连组（手机已经认证通过）")
+        handle.start()
     }
 
     // ---------------------------------------------------------------- 工具

@@ -108,8 +108,12 @@ sealed class AuthFailure {
      * 本机按认证库规则判定失败。同一批动作里通常已给手机发了 0x8080 错误通知（错误码即 [error]）；
      * 个别情形不回包（车机收到不该收到的交换应答时；认证库在这里会崩溃）。
      */
-    class Local(val error: HcError) : AuthFailure() {
-        override fun toString(): String = "Local(${error.name}=${error.code})"
+    class Local(val error: HcError, val detail: String? = null) : AuthFailure() {
+        override fun toString(): String = if (detail.isNullOrBlank()) {
+            "Local(${error.name}=${error.code})"
+        } else {
+            "Local(${error.name}=${error.code})：$detail"
+        }
     }
 
     /** 手机发来 0x8080 错误通知，[errorCode] 原样保留。按协议不回包。 */

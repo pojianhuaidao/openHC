@@ -46,7 +46,7 @@ internal class WirelessStartFlow(
         val askNotifications = sdk >= Build.VERSION_CODES.TIRAMISU && !settings.notificationPermissionAsked &&
             !granted(WirelessPermissions.POST_NOTIFICATIONS)
         // 广播权限被拒过也照样再问（系统拒绝两次后自己就不再弹框）：没有它就不能自动回连。
-        val askAdvertise = WirelessPermissions.advertise(sdk).any { !granted(it) }
+        val askAdvertise = wirelessPrefs.autoReconnect && WirelessPermissions.advertise(sdk).any { !granted(it) }
         if (missing.isEmpty() && !askNotifications && !askAdvertise) {
             controller().start()
             return

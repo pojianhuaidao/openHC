@@ -98,7 +98,7 @@ sealed class WirelessNotice {
 
     /**
      * 缺运行时权限。[permanently]：系统不再弹框（用户选了不再询问），只能去系统设置里开；
-     * [approximateOnly]：安卓 12、12L 上用户只给了大致位置，安卓 11 及以前的蓝牙广播要精确位置。
+     * [approximateOnly]：安卓 12、12L 上用户只给了大致位置，开热点要精确位置。
      */
     data class PermissionsDenied(
         val missing: List<String>,
@@ -129,10 +129,12 @@ sealed class WirelessNotice {
 /** 状态归并的输入。 */
 sealed class WirelessSignal {
     /**
+     * [addressMismatch]：用的是手填的蓝牙地址，和系统里读到的不同（见 [WirelessUiState.addressMismatch]）。
      * [autoReconnect]：这次是自动进入的「等已配对的手机回连」，不是用户点的开始。
      */
     data class AttemptStarted(
         val attempt: Int,
+        val addressMismatch: Boolean = false,
         val autoReconnect: Boolean = false,
         /** 这次手机加入的是车机建的 WiFi 直连组，不是热点（设置里「无线方式」选了直连）。 */
         val direct: Boolean = false,
@@ -179,6 +181,11 @@ data class WirelessUiState(
     val attempt: Int = 0,
     /** 有一次连接在进行（从开始到收尾完）。 */
     val active: Boolean = false,
+    /**
+     * 这次用的是设置里手填的蓝牙地址（系统里读不到），而且它像是编出来的地址。二维码里的地址手机要拿去
+     * 直接连车机蓝牙，不是车机真实地址时扫码后不会有反应，界面上提醒一句。
+     */
+    val addressMismatch: Boolean = false,
     /** 这次连接是自动进入的「等已配对的手机回连」（同时也显示二维码，新手机照样能扫）。 */
     val autoReconnect: Boolean = false,
     /** 这次连接里 BLE 广播的情况；没发广播为 null。 */
@@ -219,6 +226,7 @@ object WirelessReducer {
             phase = WirelessPhase.PREPARING,
             attempt = signal.attempt,
             active = true,
+            addressMismatch = signal.addressMismatch,
             projection = ConnectionReducer.reduce(ConnectionUiState(), ConnectionSignal.AttemptStarted(signal.attempt)),
             autoReconnect = signal.autoReconnect,
             direct = signal.direct,

@@ -113,6 +113,7 @@ class KotlinAccessoryAuthenticator(
         var reply: String? = null
         var error: HcError? = null
         var silent = false
+        var failureDetail: String? = null
         try {
             // 认证库按不区分大小写的字段名重新读 message（与入口处的区分大小写检查各自独立）。
             val code = root.field("message").numberAsInt() ?: -1
@@ -124,6 +125,7 @@ class KotlinAccessoryAuthenticator(
             reply = process(parsed)
         } catch (f: HcFailure) {
             error = f.error
+            failureDetail = f.detail
         } catch (f: SilentFailure) {
             error = f.error
             silent = true
@@ -133,7 +135,7 @@ class KotlinAccessoryAuthenticator(
             lastState = state
             state = State.OVER
             finish()
-            actions += AccessoryAction.Failed(AuthFailure.Local(error))
+            actions += AccessoryAction.Failed(AuthFailure.Local(error, failureDetail))
             return actions
         }
         actions += AccessoryAction.Send(reply!!)

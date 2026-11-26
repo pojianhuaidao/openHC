@@ -12,6 +12,7 @@ import io.github.gcbond.openhc.IdentityLoader
 import io.github.gcbond.openhc.connection.DeviceInfo
 import io.github.gcbond.openhc.connection.UsbAutoConnect
 import io.github.gcbond.openhc.identity.BuildStamp
+import io.github.gcbond.openhc.platform.wifi.SoftApConfigReader
 import io.github.gcbond.openhc.settings.AppSettings
 import io.github.gcbond.openhc.settings.WirelessPreferences
 import io.github.gcbond.openhc.startup.BootStart
@@ -127,10 +128,10 @@ internal object DiagnosticsExport {
             "界面大小" to "${AppSettings(app).uiScalePercent}%",
             "连接参数" to identityFact(app),
             "这一份安装包" to BuildStamp.of(app),
-            "系统读得到车机蓝牙地址" to yesNo(DeviceInfo.localBluetoothAddress(app) != null),
+            "系统读得到车机蓝牙地址" to yesNo(DeviceInfo.systemBluetoothAddress() != null),
             "只用数据线连接" to yesNo(wireless.wiredOnly),
             "无线方式" to "车机自带热点（固定）",
-            "车机热点配置" to hotspotFact(wireless),
+            "车机热点配置" to hotspotFact(app),
             "自动连接手机" to yesNo(wireless.connectOnBluetooth),
             "用无线连成功过的手机" to "${wireless.knownPhones.size} 台",
             "插线时不再弹窗" to yesNo(UsbAutoConnect.isEnabled(app)),
@@ -151,13 +152,10 @@ internal object DiagnosticsExport {
     }
 
     /** 车机热点配置从哪来的（不含名称与密码）。 */
-    private fun hotspotFact(wireless: WirelessPreferences): String {
-        val reading = wireless.carHotspotReading()
-        return when {
-            reading != null && reading.networkName.isNotEmpty() ->
-                "${reading.source.label}，${reading.band?.label ?: "频段未知"}"
-            else -> "读不到：属性、热点配置文件、系统设置条目、系统热点接口都没有给出名称"
-        }
+    private fun hotspotFact(app: Context): String {
+        val reading = SoftApConfigReader.read(app)
+        return if (reading != null && reading.networkName.isNotEmpty()) "${reading.source.label}，${reading.band?.label ?: "频段未知"}"
+        else "读不到：属性、热点配置文件、系统设置条目、系统热点接口都没有给出名称"
     }
 
     private fun yesNo(value: Boolean) = if (value) "是" else "否"

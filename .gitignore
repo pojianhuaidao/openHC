@@ -37,6 +37,3 @@ captures/
 
 # 连接参数不进仓库：构建时从本机目录注入（见 app/build.gradle.kts）
 /app/src/main/assets/openhc-identity.json
-
-# 本地遗留的上游 .git（历史参考用，不作为子模块提交）
-/repo/

@@ -35,9 +35,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import io.github.gcbond.openhc.R
-import io.github.gcbond.openhc.platform.bluetooth.BluetoothStatus
 import io.github.gcbond.openhc.wireless.LePairingFailure
-import io.github.gcbond.openhc.wireless.LePairingNames
 import io.github.gcbond.openhc.wireless.LePairingRules
 import io.github.gcbond.openhc.wireless.LePairingSession
 import io.github.gcbond.openhc.wireless.LePairingStage
@@ -55,6 +53,7 @@ internal fun LePairingSetting() {
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { open = true }
     ValueRow(
         title = stringResource(R.string.settings_le_pair),
+        summary = stringResource(R.string.settings_le_pair_summary),
         value = stringResource(R.string.settings_le_pair_value),
         description = stringResource(R.string.settings_le_pair_hint),
     ) {
@@ -117,12 +116,7 @@ private fun LePairingDialog(onClose: () -> Unit) {
 
 @Composable
 private fun pairingMessage(status: LePairingStatus): String {
-    val context = LocalContext.current
-    // 不再改车机蓝牙名称：手机蓝牙列表里看到的就是车机原来的名称，文案照实显示它，不再显示临时的「OpenHC-Pair」。
-    val name = remember(context) {
-        BluetoothStatus.adapter(context)?.let { LePairingNames.readName(it) }
-            ?: context.getString(R.string.le_pair_current_name_fallback)
-    }
+    val name = LePairingRules.PAIRING_NAME
     val detail = status.detail ?: stringResource(R.string.le_pair_reason_unknown)
     return when (status.stage) {
         LePairingStage.PREPARING -> stringResource(R.string.le_pair_preparing)

@@ -36,7 +36,7 @@ import java.util.Date
 /**
  * 设置页「启动」一组：开机自动打开 OpenHC（默认关，立即生效），[extraRows] 排在它下面（「自动连接手机」），
  * 再下面是开机静默连接（默认关，只在开机自动打开开着时起作用）；开机自动打开或自动连接手机（[autoConnect]）开着时，
- * 再往下列出还要车主做的系统设置：安卓 10 起的悬浮窗权限（带跳转；后台打开界面要靠它，自动连接时认证、连热点也要界面在前台）、
+ * 再往下列出还要车主做的系统设置：安卓 10 起的悬浮窗权限（带跳转；后台打开界面要靠它，自动连接时开热点也要界面在前台）、
  * 车机系统的自启动管理（比亚迪直接打开它的对话框；别的车机只能说明，带本应用系统设置页的跳转），以及上次开机的结果。
  */
 @Composable
@@ -101,6 +101,7 @@ internal fun BootStartSettingsSection(autoConnect: Boolean = false, extraRows: @
     SettingsGroup(stringResource(R.string.settings_boot_title)) {
         SwitchRow(
             title = stringResource(R.string.settings_boot),
+            summary = stringResource(R.string.settings_boot_summary),
             checked = enabled,
             description = stringResource(R.string.settings_boot_hint),
             note = if (enabled) stringResource(afterBoot) else null,
@@ -111,8 +112,10 @@ internal fun BootStartSettingsSection(autoConnect: Boolean = false, extraRows: @
             enabled = BootStart.isEnabled(context)
         }
         extraRows()
-        SwitchRow(
+        // 开机静默连接还没在车上验证过，暂时不显示（见 BootStart.SILENT_AVAILABLE）。
+        if (BootStart.SILENT_AVAILABLE) SwitchRow(
             title = stringResource(R.string.settings_boot_silent),
+            summary = stringResource(R.string.settings_boot_silent_summary),
             checked = silent,
             description = stringResource(R.string.settings_boot_silent_hint),
             note = silentNote,

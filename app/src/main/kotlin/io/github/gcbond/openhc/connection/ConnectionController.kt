@@ -124,6 +124,9 @@ class ConnectionController(context: Context) {
 
     /** 用户要求连接（从开始到停止，含等拔线重插）。 */
     private var connectionWanted = false
+
+    /** 用户在手机插着时点了「停止」：界面回到前台时不再自动开始（见 [startIfPlugged]）。只在 [handler] 线程上读写。 */
+    private var stoppedWhilePlugged = false
     private var attempt: Attempt? = null
     private var attemptCounter = 0
     private val gate = ReplugGate(REPLUG_ABSENT_MS)
@@ -136,10 +139,43 @@ class ConnectionController(context: Context) {
     // ---------------------------------------------------------------- 对外操作（任意线程）
 
     /** 首页「开始」。 */
-    fun start() = post { onStartRequest(StartTrigger.BUTTON) }
+    fun start() = post {
+        stoppedWhilePlugged = false
+        onStartRequest(StartTrigger.BUTTON)
+    }
 
     /** 应用被「设备接入」拉起（插线）。手机重新枚举也会走到这里，按 [StartPolicy] 忽略。 */
-    fun onUsbAttached() = post { onStartRequest(StartTrigger.USB_ATTACH) }
+    fun onUsbAttached() = post {
+        // 闸门关着时的「接入」多半是手机切换模式的重新枚举（例如用户点了停止之后手机退回普通状态），不算重新插线。
+        if (gateOpen()) stoppedWhilePlugged = false
+        onStartRequest(StartTrigger.USB_ATTACH)
+    }
+
+    /**
+     * 这次「设备接入」算不算真的插上了手机：没在连接，闸门开着（这次插入没用过，或手机拔下够久）。手机切换模式时的
+     * 重新枚举闸门关着，不算。结果在主线程回调。
+     */
+    fun checkPlug(result: (Boolean) -> Unit) = post {
+        val real = attempt == null && !connectionWanted && gateOpen()
+        mainHandler.post { result(real) }
+    }
+
+    /**
+     * 界面回到前台时：手机插着、没在连接、闸门开着、用户也没在这次插入上点过「停止」，就在主线程上调 [start]（当作刚插上）。
+     */
+    fun startIfPlugged(start: () -> Unit) = post {
+        if (!phonePresent()) {
+            stoppedWhilePlugged = false
+            return@post
+        }
+        if (attempt == null && !connectionWanted && !stoppedWhilePlugged && gateOpen()) {
+            Log.i(TAG, "界面回到前台时手机插着：当作刚插上")
+            mainHandler.post(start)
+        }
+    }
+
+    /** 车机上插着华为 / 荣耀手机（首页据此给出「连接插着的手机」）。任意线程可调。 */
+    fun phonePlugged(): Boolean = phonePresent()
 
     /** 等拔线重插时，用户坚持马上再试（例如手机其实已经换过）。 */
     fun retryNow() = post {
@@ -152,6 +188,8 @@ class ConnectionController(context: Context) {
     /** 首页「停止」：本次连接按顺序收尾，不再自动重连。 */
     fun stop() = post {
         connectionWanted = false
+        // 手机还插着时用户点了停止：这次插入不再自动开始，拔下重插（或点开始）再说。
+        stoppedWhilePlugged = phonePresent()
         val current = attempt
         apply(ConnectionSignal.StopRequested)
         if (current == null) {
@@ -286,7 +324,7 @@ class ConnectionController(context: Context) {
         } catch (e: IOException) {
             return block(Notice.TrustStoreUnavailable(e.message ?: e.javaClass.simpleName))
         }
-        val bluetooth = DeviceInfo.localBluetoothAddressChoice(app)
+        val bluetooth = BluetoothAddressPolicy.choose(DeviceInfo.systemBluetoothAddress(), settings.manualBluetoothAddress)
         val fullScreen = settings.fullScreen
         val display = try {
             DisplayPlan.resolve(DisplayArea.screenFor(app, fullScreen), ResolutionChoice.Auto, settings.fps, settings.uiScalePercent)
@@ -398,6 +436,9 @@ class ConnectionController(context: Context) {
         var wired: WiredSession? = null
         var wiredEnded = false
         var replugRequired = false
+
+        /** 有线会话走到过「发 carInfo」或之后的状态：可能已经用掉了这次插入（有线会话没按时报结束时据此判断要不要拔线重插）。 */
+        var carInfoMaybeSent = false
         var touchNegotiated = false
         var keyNegotiated = false
         @Volatile
@@ -412,9 +453,13 @@ class ConnectionController(context: Context) {
         /** 等切换时手机已经连续拔下够久：拔线重插的要求已经满足，下一次不用再等。 */
         var replugSatisfied = false
 
-        /** 协议线程建、调度线程收尾时关。 */
+        /**
+         * 协议线程建、调度线程收尾时关，两边都在 [decoderLock] 里改。收尾在关执行器之前就置了 [tearingDown]：
+         * 执行器关闭超时、强行放弃时协议线程可能还在建解码器，靠这把锁保证建了的一定被收尾关掉，收尾之后不再建。
+         */
         @Volatile
         var videoDecoder: VideoDecoder? = null
+        val decoderLock = Any()
 
         /** 解码器选项（上屏节拍开关），开始连接时在调度线程上读一次设置。 */
         val videoOptions: VideoDecoder.Options = VideoPreferences(app).decoderOptions()
@@ -447,10 +492,13 @@ class ConnectionController(context: Context) {
     }
 
     private fun prepareDecoder(current: Attempt, video: VideoParameters) {
-        val decoder = current.videoDecoder ?: VideoDecoder(DecoderListener(current.id), current.videoOptions).also {
-            current.videoDecoder = it
-            current.sink.target = it
-            mutableDecoder.value = it
+        val decoder = synchronized(current.decoderLock) {
+            if (current.tearingDown) return
+            current.videoDecoder ?: VideoDecoder(DecoderListener(current.id), current.videoOptions).also {
+                current.videoDecoder = it
+                current.sink.target = it
+                mutableDecoder.value = it
+            }
         }
         decoder.prepare(video.width, video.height, video.fps)
     }
@@ -518,6 +566,11 @@ class ConnectionController(context: Context) {
     private fun onWiredState(current: Attempt, state: WiredState) {
         if (current !== attempt || current.finished) return
         state.toProgress()?.let { apply(ConnectionSignal.Wired(it)) }
+        if (state is WiredState.SendingCarInfo || state is WiredState.WaitingForPhoneSwitch ||
+            state is WiredState.OpeningNetwork || state is WiredState.Connected
+        ) {
+            current.carInfoMaybeSent = true
+        }
         current.waitingForSwitch = state is WiredState.WaitingForPhoneSwitch
         if (current.waitingForSwitch) watchUnplugWhileSwitching(current)
         if (state is WiredState.Ended) {
@@ -598,11 +651,13 @@ class ConnectionController(context: Context) {
         // 声音：执行器已经停了，不会再有音频回调。
         current.audio.close()
         current.mic.close()
-        // 2. 解码器：执行器已经停了，不会再有帧送进来。
-        current.sink.target = null
-        current.videoDecoder?.close()
-        current.videoDecoder = null
-        mutableDecoder.value = null
+        // 2. 解码器：执行器停了就不会再有帧送进来；关闭超时、强行放弃时协议线程可能还在建，见 [Attempt.decoderLock]。
+        val decoder = synchronized(current.decoderLock) {
+            current.sink.target = null
+            mutableDecoder.value = null
+            current.videoDecoder.also { current.videoDecoder = null }
+        }
+        decoder?.close()
         // 3. 有线链路：稍等一下，让 TEARDOWN 和关连接的包经 TUN、USB 发到手机，再停。
         val wired = current.wired
         if (wired != null && !current.wiredEnded) {
@@ -611,6 +666,8 @@ class ConnectionController(context: Context) {
                 if (!current.finished && !current.wiredEnded) {
                     Log.w(TAG, "有线会话 ${WIRED_STOP_TIMEOUT_MS / 1000} 秒内没有结束，不再等（下次开始可能报「已有有线会话」）")
                     current.wiredEnded = true
+                    // 它的结束报告之后才到也没人收了：发 carInfo 时就当这次插入已经用掉，宁可多要一次拔线重插。
+                    current.replugRequired = current.carInfoMaybeSent
                     maybeFinish(current)
                 }
             }, WIRED_STOP_TIMEOUT_MS)

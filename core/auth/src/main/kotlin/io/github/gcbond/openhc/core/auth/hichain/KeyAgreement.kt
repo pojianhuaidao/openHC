@@ -30,8 +30,11 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Arrays
 
-/** 认证库内部的失败，带要写进 0x8080 通知的错误码。不带消息文本，避免把认证材料带进日志。 */
-internal class HcFailure(val error: HcError) : RuntimeException() {
+/**
+ * 认证库内部的失败，带要写进 0x8080 通知的错误码。
+ * [detail] 只放长度、来源名这类结构信息（不放挑战、密钥、签名本身），给「认证失败 17」这类问题留诊断依据。
+ */
+internal class HcFailure(val error: HcError, val detail: String? = null) : RuntimeException(detail) {
     override fun fillInStackTrace(): Throwable = this
 }
 
@@ -171,7 +174,12 @@ internal class PakeServer(
         val expected = HmacSha256.mac(hmacKey, peerChallenge.padded16() + selfChallenge.padded16())
         if (request.kcf.size != HmacSha256.LENGTH || !MessageDigest.isEqual(expected, request.kcf)) {
             base.setState(ProtocolState.ERROR)
-            throw HcFailure(HcError.VERIFY_PROOF_FAILED)
+            // 走到这里说明两端算出的 PAKE 密钥不同：pin 不一致、或挑战拼接顺序不一致。只记长度，不记值。
+            throw HcFailure(
+                HcError.VERIFY_PROOF_FAILED,
+                "PAKE 校验码不等（pin 不一致或挑战顺序不一致）：收 ${request.kcf.size} 字节/应 ${HmacSha256.LENGTH} 字节；" +
+                    "挑战 对端 ${peerChallenge.size} 本端 ${selfChallenge.size} 字节",
+            )
         }
         serviceKey = Hkdf.sha256(sessionKey, salt, KeyAgreementConst.RETURN_KEY_INFO, keyLength)
         val proof = HmacSha256.mac(hmacKey, selfChallenge.padded16() + peerChallenge.padded16())
@@ -310,7 +318,10 @@ internal class StsServer(
         val key = peerPublicKey()
         if (key == null || !Ed25519Keys.verify(key, Sha256.digest(message), signature)) {
             base.setState(ProtocolState.ERROR)
-            throw HcFailure(HcError.VERIFY_PROOF_FAILED)
+            throw HcFailure(
+                HcError.VERIFY_PROOF_FAILED,
+                "STS 签名校验不等：对端公钥${if (key == null) "缺失" else "已取到"}、签名 ${signature.size} 字节",
+            )
         }
         val authReturn = encryptPayload(sessionKey, byteArrayOf(0), peerChallenge, random)
         serviceKey = Hkdf.sha256(sessionKey, salt, KeyAgreementConst.RETURN_KEY_INFO, keyLength)

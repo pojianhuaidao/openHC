@@ -23,12 +23,11 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!--
-        无线连接（扫码 → 蓝牙 → WiFi：车机自带热点）：
-        - 蓝牙：安卓 11 及以前是安装即授予的旧权限；安卓 12 起连蓝牙、读本机蓝牙地址/名称要运行时权限「附近的设备」。
-          OpenHC 只读车机的蓝牙地址和名称，不修改（不改名）。
-        - WiFi：读写 WiFi 状态是普通权限；只连接车主在车机设置里开好的热点，本应用不开热点、不改车机的 WiFi 配置。
-          安卓 13 起的「附近的 WiFi 设备」（声明不用于定位）用来连这个热点；安卓 11 及以前的 BLE 广播/扫描要位置权限，
-          所以位置权限保留到 32 版。本应用不读取位置。
+        无线连接（扫码 → 蓝牙 → WiFi：车机开热点）：
+        - 蓝牙：安卓 11 及以前是安装即授予的旧权限；安卓 12 起开 RFCOMM 监听要运行时权限「附近的设备」。
+        - WiFi：读写 WiFi 状态是普通权限；开本地热点在安卓 13 起要「附近的 WiFi 设备」（声明不用于定位），
+          更早的版本要精确位置（安卓 12/12L 上要和大致位置一起申请，系统框里才能选精确；安卓 8～12 开热点还要系统定位开关打开）。
+          安卓 9 及以下「退出后恢复车机 WiFi」用 CHANGE_WIFI_STATE 打开 WiFi。本应用不读取位置。
     -->
     <uses-permission
         android:name="android.permission.BLUETOOTH"
@@ -38,16 +37,9 @@
         android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!--
-        读车机自带热点的名称、密码（WifiManager.getSoftApConfiguration）：系统签名的权限，普通安装拿不到。
-        拿不到时无线连接会提示，不会退回去改车机的任何设置。系统签名的版本装上后自动生效。
-    -->
-    <uses-permission
-        android:name="android.permission.NETWORK_SETTINGS"
-        tools:ignore="ProtectedPermissions" />
-    <!--
         无线自动回连：车机发 BLE 广播、挂 GATT 服务，让配对过的手机靠近时自己连上来。安卓 12 起发广播要运行时权限
         （也在「附近的设备」里），开始无线连接时一起申请；拒绝了照样能扫码，只是不能自动回连。更早用上面的旧权限。
-        设置「补全手机蓝牙配对」也用这几个：挂 GATT 服务、发带名称的广播；不改车机蓝牙名称。
+        设置「补全手机蓝牙配对」也用这几个：临时改车机蓝牙名称、挂 GATT 服务、发带名称的广播，结束时改回名称。
     -->
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />

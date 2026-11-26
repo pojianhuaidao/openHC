@@ -8,7 +8,7 @@
 | `net` | USB 网卡数据面：NTB16 组帧/拆帧、以太网/ARP/IPv4 最小处理、经 `VpnService` 建的 TUN 与系统 TCP 栈对接 |
 | `media` | 视频 MediaCodec 解码上屏、触摸换算、屏幕刷新率；音频 AudioTrack 播放（`AudioPlayer`）和音频焦点（`AudioFocusController`）；车机麦克风采集（`MicCapture`、`MicAacEncoder`）；车机媒体键（媒体按钮会话 `MediaKeySession`、转发规则 `MediaKeyForwarder`） |
 | `bluetooth` | 无线连接用的经典蓝牙：RFCOMM 服务端（`RfcommServer`）、读监听的实际通道号（`RfcommChannel`）、蓝牙开关状态；无线自动回连用的 BLE 广播（`BleBeacon`）和 GATT 服务端（`BeaconGattServer`）；补一次 LE 配对的入口（`LePairingPeripheral`） |
-| `wifi` | 无线连接用的 WiFi：加入车机自带的热点（`CarHotspot`，选网卡/定 BSSID 与频率的规则在 `CarHotspotRules`）、WiFi 现状（`WifiStatus`）、MAC 地址的整理与打码（`MacText`） |
+| `wifi` | 无线连接用的 WiFi：车机开本地热点（`LocalHotspotOwner`，规则在 `LocalHotspotRules`）、WiFi 现状（`WifiStatus`）、MAC 地址的整理与打码（`MacText`） |
 
 能脱离安卓独立测试的纯逻辑（例如 NTB16、ARP 应答、校验和）写成不引用安卓类的普通类，
 放在本模块 `src/test` 里用 JVM 单元测试覆盖。
@@ -63,24 +63,28 @@ server.closeConnection()  // 先发完排着的写（最多 1.5 秒），再关
 - 安卓 12 起要「附近的设备」权限（BLUETOOTH_CONNECT），由应用在开始前申请；没有时报 `onListenFailed`。
 - 对端关闭时安卓的蓝牙 socket 多半报读出错而不是读到结尾，这里按错误信息认出来报成 `onClosed`。
 
-**车机自带热点**（`CarHotspot`，无线连接时手机加入车主在车机设置里开着的那个热点）：
+**本地热点**（`LocalHotspotOwner`，无线连接时车机给手机准备的 WiFi 网络，安卓 8.0 起）：
 
 ```kotlin
-val hotspot = CarHotspot(context, CarHotspotSettings(name, passphrase, WifiBand.GHZ_5), events) { log(it) }
-hotspot.start()   // 5 秒内找开着的热点网卡 → 事件回调里拿到 LocalHotspot（地址、名称、BSSID、频率）
-hotspot.stop()    // 只停止观察，不关车机的热点
+val hotspots = LocalHotspotOwner.get(context)                  // 进程里只有一个：系统按进程记热点申请
+val handle = hotspots.create(events) { log(it) }
+handle.start()   // （必要时等间隔）→ 申请 → 系统开好 → 读名称、密码、加密方式 → 等热点网卡上有 IPv4 → events.onReady(LocalHotspot)
+handle.stop()    // 稍等 0.2 秒（让会话最后几个包发出去）就关热点，不等手机离开
 ```
 
-- 名称、密码是车主在车机设置和本应用里填的：普通应用开不了、也读不到系统的热点配置，所以不开本地热点。
-- 车机地址：找开热点后**新出现**的 IPv4（单射频车机开热点时自己的 WiFi 会断，热点地址常出现在同一块网卡上），
-  名字像热点的网卡优先；车机自己当终端连着 WiFi 时的地址不算（`CarHotspotRules.pickInterface`）。
-- **频率是推测值**：按车主选的频段报常用信道，5 GHz 报 5745、2.4 GHz 报 2437（`CarHotspotRules.estimateFrequency`）。
-  同一频段内信道报错了手机还能自己找到网，频段报错的影响没有实测。`HotspotFrequencySource` 标明来源。
-- BSSID：优先热点网卡的硬件地址（安卓 10 及以前读得到），读不到（安卓 11 起）由网卡的 IPv6 链路本地地址反推，
-  都没有用占位值 `02:00:00:00:00:00`（`HotspotMacSource` 标明）。手机按 BSSID 找网，地址不对不加入。
-- 开好以后每 2 秒看一次网卡上的地址还在不在，没了报 `onLost`。权限（附近的 WiFi 设备等）由调用方在开始前申请；
-  热点要车主先在车机设置里打开，找不到时 `onFailed` 说明原因。
-- 应用不再开本地热点、也不用 WiFi 直连组（P2P）：车主在安卓 13 车机上遇到的「应用开的热点手机上找不到」由此规避。
+- 名称、密码由系统生成，开好后读回来；手机按普通 WiFi 加入。车机地址：开热点前后各拍一次网卡快照，取新出现的 IPv4
+  （单射频车机开热点时自己的 WiFi 会断，热点地址常出现在同一块网卡上），名字像热点的网卡优先（`LocalHotspotRules.pickInterface`）。
+- **频率多半是推测值**：普通应用读不到本地热点实际开在哪个信道（只有系统接口给得出）。系统配置里写明了信道就用它；
+  只知道频段时 2.4 GHz 报 2437、5 GHz 报 5745；都不知道按 2437（本地热点默认在 2.4 GHz）。`HotspotFrequencySource` 标明来源。
+- BSSID：系统配置里给了就用，其次热点网卡的硬件地址（安卓 10 及以前读得到），都没有用占位值 `02:00:00:00:00:00`（`HotspotMacSource` 标明）。
+- 申请的规则（`HotspotRequestMachine`，JVM 单元测试覆盖）：两次申请之间至少隔 3.5 秒（刚关就申请，系统会一直不回话、半分钟后才报失败）；
+  主人中途走了而申请还没回话，留着，回话说开好了就立刻关掉，期间来了新连接直接交给它；热点被关、被系统收回都不依赖「手机已离开」的通知；
+  申请 10 秒没回话按失败报。
+- 每次申请前记下车机 WiFi 开没开（`stationWasOnBeforeHotspot`，粘住「开过」，用的人处理完调 `clearStationNote`），
+  给「退出后恢复车机 WiFi」用；`busy` 表示有连接在用或在等热点。
+- 系统要求：安卓 8～12 要精确位置权限、系统定位开关打开；安卓 13 起要「附近的 WiFi 设备」（清单里声明 `neverForLocation` 也行）；
+  应用在前台（有前台服务也算）。车机设置里的个人热点开着时开不了。权限由调用方在开始前确认；没有时报 `onFailed`，说明里带原因。
+- 开好以后被系统收回（WiFi 被关、别处开了热点）报 `onLost`。
 
 **BLE 广播**（`BleBeacon`，无线自动回连用；载荷由 core:nearby 的 `BleAdvertisement` 拼）：
 

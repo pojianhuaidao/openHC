@@ -17,6 +17,9 @@ enum class BluetoothSource {
     /** 这次都读不到，用的是上次读到的值。 */
     CACHE,
 
+    /** 车主在设置里手填的地址（有线连接才允许，无线一律用真实读到的地址）。 */
+    MANUAL,
+
     /** 都没有：按取不到处理（线上发 `02:00:00:00:00:00`，设备 ID 按退化规则算），有线照样能连。 */
     UNAVAILABLE,
 }
@@ -157,4 +160,37 @@ object BluetoothAddressPolicy {
     }
 
     private fun Char.isAsciiHex() = this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'
+
+    /** 设置页展示用：按顺序读的几个系统属性。 */
+    val SYSTEM_PROPERTY_KEYS = listOf(SYSTEM_PROPERTY_KEY, "persist.vehicle.bt.mac_addr")
+
+    /** 一组候选值里第一个有效的地址（按 [normalize] 判定）；都无效返回 null。 */
+    fun firstValid(values: List<String?>): String? = values.firstNotNullOfOrNull { normalize(it) }
+
+    /**
+     * 有线连接用的地址：手填优先，其次系统属性。
+     * 有线走 USB，地址只影响身份标识，手填错了顶多是手机把车机当成另一台车，不会连不上，所以保留手填。
+     */
+    fun choose(systemProperty: String?, manual: String?): BluetoothChoice {
+        normalize(manual)?.let { return BluetoothChoice(it, BluetoothSource.MANUAL) }
+        normalize(systemProperty)?.let { return BluetoothChoice(it, BluetoothSource.SYSTEM_PROPERTY) }
+        return BluetoothChoice(null, BluetoothSource.UNAVAILABLE)
+    }
+
+    /**
+     * 无线连接用的地址：系统属性（或适配器、btmac 文件读到的）优先，手填次之。
+     *
+     * 与 [choose] 只差一处：**手填**的地址如果是「本地管理」地址（首字节 bit1 为 1，即 `x2` / `x6` / `xA` / `xE` 开头），
+     * 一律不用。这类地址是软件随手编的，手机上照它去连车机不会有任何反应——二维码里带这种地址，表现就是扫了没反应、
+     * 或者手机把车机当成一台不存在的设备。从系统里读到的地址即使是本地管理位也照用，那是适配器自己报的真值。
+     */
+    fun chooseForWireless(systemProperty: String?, manual: String?): BluetoothChoice {
+        normalize(systemProperty)?.let { return BluetoothChoice(it, BluetoothSource.SYSTEM_PROPERTY) }
+        normalize(manual)?.let { picked ->
+            if (!runCatching { isLocallyAdministered(picked) }.getOrDefault(false)) {
+                return BluetoothChoice(picked, BluetoothSource.MANUAL)
+            }
+        }
+        return BluetoothChoice(null, BluetoothSource.UNAVAILABLE)
+    }
 }

@@ -27,6 +27,8 @@ class WirelessReceiverConfig(
     val trustStore: TrustStore,
     /** 本机是否也支持 USB 连接：决定二维码的 `ability` 和认证应答里的连接能力。 */
     val supportsUsb: Boolean = true,
+    /** 车机蓝牙适配器当前名称（真实名）：二维码 devicename 用它，别用身份文件里的名字，否则手机会拿错名去记这台车。 */
+    val bluetoothName: String? = null,
     /** 认证外层消息的 `version` 字段取值，默认取身份资产里的。 */
     val authEnvelopeVersion: String = identity.authEnvelopeVersion,
     /** 连接码、各层加密 IV 等的随机来源。测试里可以传确定序列。 */
@@ -62,7 +64,8 @@ class WirelessReceiverConfig(
     }
 
     /** 二维码内容（[PairingQrCode]），字段来自身份资产、[bluetoothAddress] 和本次的连接码。 */
-    fun qrCode(pinCode: String): String = PairingQrCode.build(identity.host, bluetoothAddress, pinCode, supportsUsb)
+    fun qrCode(pinCode: String): String =
+        PairingQrCode.build(identity.host, bluetoothAddress, pinCode, supportsUsb, deviceName = bluetoothName ?: identity.host.deviceName)
 
     /**
      * WiFi 阶段内嵌的有线编排器用的配置：本机地址是车机在 WiFi 上的地址。它的控制监听由 [ControlLink.wifi] 决定

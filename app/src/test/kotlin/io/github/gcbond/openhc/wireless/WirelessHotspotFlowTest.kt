@@ -171,7 +171,7 @@ class WirelessHotspotFlowTest {
         // 会话拆网：关热点；之后热点那边再来的结果不交回。
         h.executor.execute(WirelessAction.StopWifiNetwork(9))
         assertEquals(listOf("start", "stop"), run.calls)
-        assertEquals("不再用车机自带热点（热点是车主的，不关）", h.logs.last())
+        assertEquals("关掉热点", h.logs.last())
         run.events.onLost("合成：关掉以后")
         assertEquals(listOf("ready 9"), h.results.lines)
     }

@@ -370,6 +370,15 @@ internal object DeviceInfo {
         return null
     }
 
+    /**
+     * 不带 Context 的读取（设置页展示、诊断日志用）：属性清单、全量属性枚举、`bt.bdaddr_path` 指向的文件，
+     * 取第一个合格地址；读不到返回 null。带 Context 的场景请用 [localBluetoothAddress]，它还会读缓存和系统服务。
+     */
+    fun systemBluetoothAddress(): String? =
+        BluetoothAddressPolicy.firstValid(ADDRESS_PROPERTIES.map { systemProperty(it) })
+            ?: enumeratedPropertyAddress()
+            ?: btmacFileAddress()
+
     /** 默认屏幕（车机主屏）的实际像素、DPI 和按刷新率算出的帧率。 */
     fun screen(context: Context): ScreenSpec {
         val display = (context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager)?.getDisplay(Display.DEFAULT_DISPLAY)

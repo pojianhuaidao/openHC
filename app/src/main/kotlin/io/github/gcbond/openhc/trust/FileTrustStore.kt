@@ -108,12 +108,7 @@ class FileTrustStore private constructor(
                     out.flush()
                     out.fd.sync()
                 }
-                // rename 在同一文件系统内是原子的。Linux/Android 上能直接盖掉已有的目标文件，Windows 上
-                // 目标存在时 rename 会失败（单测跑在 JVM 上会遇到），这时先删目标再改名；内容已经在临时
-                // 文件里刷过盘，中间这段短暂没有目标文件也不会读到半份数据。
-                if (!temp.renameTo(target) && !(target.delete() && temp.renameTo(target))) {
-                    throw IOException("把临时文件改名为 ${target.name} 失败")
-                }
+                if (!temp.renameTo(target)) throw IOException("把临时文件改名为 ${target.name} 失败")
             } catch (e: IOException) {
                 temp.delete()
                 throw e

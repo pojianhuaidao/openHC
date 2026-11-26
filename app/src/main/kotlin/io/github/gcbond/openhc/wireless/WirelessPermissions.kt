@@ -5,9 +5,9 @@ package io.github.gcbond.openhc.wireless
  *
  * | 系统 | 必须 | 用途 |
  * |---|---|---|
- * | 安卓 12（31）起 | 附近的设备（BLUETOOTH_CONNECT） | 连蓝牙、读本机蓝牙地址与名称、开 RFCOMM 监听 |
- * | 安卓 13（33）起 | 附近的 WiFi 设备（NEARBY_WIFI_DEVICES，清单里声明 neverForLocation） | 连接车机自带热点 |
- * | 安卓 6～12L | 精确位置（ACCESS_FINE_LOCATION） | 安卓 11 及以前的 BLE 广播/扫描要位置权限（本应用不读取位置） |
+ * | 安卓 12（31）起 | 附近的设备（BLUETOOTH_CONNECT） | 开 RFCOMM 监听、读对端地址 |
+ * | 安卓 13（33）起 | 附近的 WiFi 设备（NEARBY_WIFI_DEVICES，清单里声明 neverForLocation） | 开本地热点 |
+ * | 安卓 6～12L | 精确位置（ACCESS_FINE_LOCATION） | 同上（这些版本开本地热点要位置权限，安卓 8 以下没有本地热点、用不了无线） |
  *
  * 安卓 12、12L 上精确位置要和大致位置一起申请，系统框里才能选「精确」；只给大致位置不够用。
  * 通知权限（安卓 13 起）只是让前台服务的通知显示出来，拒绝了照样连接，不算必须。
