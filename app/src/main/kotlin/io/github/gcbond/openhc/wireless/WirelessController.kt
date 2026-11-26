@@ -539,7 +539,7 @@ class WirelessController(
                 trustStore = trustStore,
                 supportsUsb = true,
                 // 二维码里的 devicename 用车机蓝牙适配器的真实名：手机按这个名字记设备，用身份文件里的名字会让它记错/触发改名。
-                bluetoothName = runCatching { adapter.name }.getOrNull(),
+                bluetoothName = adapterName(app, adapter),
                 touchInput = true,
                 mediaKeyInput = MediaKeyPreferences(app).enabled,
                 timeouts = WirelessNetworkPlan.timeouts(),
@@ -1353,4 +1353,11 @@ class WirelessController(
         const val WATCH_SLICE_MS = 60_000L
         const val FOREGROUND_FAILED = "前台服务启动失败"
     }
+    /** 读车机蓝牙适配器的真实名称（二维码 devicename 用）。安卓 12 起要「附近的设备」权限，没有就留空由上层退回身份文件里的名字。 */
+    private fun adapterName(context: Context, adapter: BluetoothAdapter): String? {
+        val granted = ContextCompat.checkSelfPermission(context, WirelessPermissions.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !granted) return null
+        return runCatching { adapter.name }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+
 }
