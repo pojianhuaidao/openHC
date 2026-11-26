@@ -18,9 +18,9 @@
     <string name="le_pair_failed_no_bluetooth">这台车机没有蓝牙，用不了这个办法。</string>
     <string name="le_pair_failed_bluetooth_off">车机蓝牙没开。请先打开蓝牙，再点「补全手机蓝牙配对」。</string>
     <string name="le_pair_failed_permissions">缺「附近的设备」权限，开不了配对入口。请在系统设置里给 OpenHC 打开这个权限后再试。</string>
-    <string name="le_pair_failed_name_unknown">读不到车机原来的蓝牙名称（或者它现在就叫「%1$s」），为了以后能改回去，这次不改名、不开配对入口。名称不对的话，请先在车机系统的蓝牙设置里改回原来的再试。</string>
-    <string name="le_pair_failed_name_not_saved">记不下车机原来的蓝牙名称，这次不改名、不开配对入口。</string>
-    <string name="le_pair_failed_rename">车机系统不让改蓝牙名称，这次不开配对入口。</string>
+    <string name="le_pair_failed_name_unknown">读不到车机原来的蓝牙名称，开不了配对入口。请先在车机系统的蓝牙设置里确认蓝牙名称正常，再重试（这个入口不改车机蓝牙名称）。</string>
+    <string name="le_pair_failed_name_not_saved">状态没记下来，开不了配对入口，点「完成」后再试。</string>
+    <string name="le_pair_failed_rename">车机系统拒绝了配对入口，点「完成」后再试。</string>
     <string name="le_pair_failed_gatt">车机开不了配对用的蓝牙服务（%1$s）。点「完成」后再试一次。</string>
     <string name="le_pair_failed_unsupported">这台车机不支持 BLE 广播，用不了这个办法。</string>
     <string name="le_pair_failed_busy">车机同时能发的蓝牙广播不够用（OpenHC 等手机回连时也在发）。可以先在首页点「停止」，再来补配对。</string>
