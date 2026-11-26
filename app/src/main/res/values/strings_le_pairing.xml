@@ -10,7 +10,7 @@
     <string name="le_pair_done">完成</string>
     <string name="le_pair_cancel">取消</string>
     <string name="le_pair_preparing">正在准备配对入口…</string>
-    <string name="le_pair_advertising">请在手机「设置 → 蓝牙 → 可用设备」里点「%1$s」配对；车机或手机上弹出配对请求时点「配对」。配好后点下面的「完成」，再试免扫码连接（手机弹出「发现车机」时点连接）。\n\n这期间车机的蓝牙名称临时改成「%1$s」，点「完成」或「取消」后改回原来的。</string>
+    <string name="le_pair_advertising">请在手机「设置 → 蓝牙 → 可用设备」里点「%1$s」配对；车机或手机上弹出配对请求时点「配对」。配好后点下面的「完成」，再试免扫码连接（手机弹出「发现车机」时点连接）。\n\n这期间车机的蓝牙名称临时改成「%1$s」，点「完成」或「取消」后改回原来的。配对广播会一直占着车机蓝牙，所以这期间原厂 HiCar、蓝牙音乐、蓝牙电话会连不上或被打断，点「完成」「取消」后恢复；原厂 HiCar 正在用的话，先断开再进来配。</string>
     <string name="le_pair_bonding">手机正在和车机配对：车机或手机上弹出配对请求时，看两边显示的数字一样就点「配对」。</string>
     <string name="le_pair_paired">手机已完成蓝牙配对。点「完成」恢复车机蓝牙名称，再试免扫码连接（手机弹出「发现车机」时点连接）；还是要扫码的话，这个办法对这台车机不起作用。</string>
     <string name="le_pair_bond_failed">这次配对没有完成（取消了或超时）。可以在手机上再点一次「%1$s」重试。</string>

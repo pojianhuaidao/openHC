@@ -8,7 +8,7 @@
     <string name="wireless_action_fill_bt">去填写蓝牙地址</string>
 
     <string name="wireless_qr_description">无线连接二维码</string>
-    <string name="wireless_warning_manual_address">注意：系统里读不到车机蓝牙地址，用的是设置里手填的，而它看起来像是编出来的地址。手机要按二维码里的地址直接连车机蓝牙，不是车机真实地址时，扫码后不会有任何反应。请在车机「设置 → 关于 → 状态信息」里查到蓝牙地址后填进去。</string>
+    <string name="wireless_warning_manual_address">注意：系统里读不到车机蓝牙地址，这次用的是设置里手填的。手机是按二维码里的地址直接连车机蓝牙的，填得不对扫码后不会有任何反应。可在车机「设置 → 关于 → 状态信息」里核对蓝牙地址。</string>
 
     <!-- 阶段 -->
     <string name="wireless_phase_idle">未开始</string>
