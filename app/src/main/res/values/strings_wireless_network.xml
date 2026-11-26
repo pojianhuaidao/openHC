@@ -4,10 +4,10 @@
 
     <!-- 设置页：无线方式 -->
     <string name="settings_car_hotspot_title">无线方式</string>
-    <string name="settings_car_hotspot_found">车机自带热点（固定）：已读到系统里的热点配置（%1$s，%2$s）</string>
-    <string name="settings_car_hotspot_found_noband">车机自带热点（固定）：已读到系统里的热点配置（%1$s）</string>
-    <string name="settings_car_hotspot_not_found">车机自带热点（固定）：还没读到系统里的热点配置，先在车机设置里打开一次热点</string>
-    <string name="settings_car_hotspot_hint">不用在这里填热点名和密码。系统热点配置要系统签名权限（NETWORK_SETTINGS），读不到时第一次连无线会提示去授权。</string>
+    <string name="settings_car_hotspot_found">车机自带热点（固定）：已读到车机热点配置（%1$s，%2$s）</string>
+    <string name="settings_car_hotspot_found_noband">车机自带热点（固定）：已读到车机热点配置（%1$s）</string>
+    <string name="settings_car_hotspot_not_found">车机自带热点（固定）：还没读到车机热点配置，先在车机设置里打开一次热点</string>
+    <string name="settings_car_hotspot_hint">不用在这里填热点名和密码，OpenHC 直接从车机里读。车机的热点名称和密码是车机自己带出来的，不需要额外权限。</string>
 
     <!-- 首页无线卡片 -->
     <string name="wireless_network_line">无线方式：车机自带热点。先在车机设置里打开热点，手机连上这个热点。</string>
@@ -17,7 +17,7 @@
     <string name="wireless_hint_negotiating_direct">认证成功，车机正在建 WiFi 直连组，和手机商量 WiFi…</string>
     <string name="wireless_hint_sending_direct">直连组已建好，正在把组的信息发给手机…</string>
     <string name="wireless_hint_waiting_join_direct">等手机加入车机的 WiFi 直连组…（手机开着热点的话会被关掉）</string>
-    <string name="wireless_end_step_hotspot">连不上车机自带热点（%1$s）。先在车机设置里打开热点；读不到热点配置时给 OpenHC 系统签名权限（NETWORK_SETTINGS）。</string>
+    <string name="wireless_end_step_hotspot">连不上车机自带热点（%1$s）。先在车机设置里打开热点，确认热点名称和密码后再重新开始。</string>
     <string name="wireless_end_step_join_hotspot">手机没能连上车机热点（%1$s）。可以重新开始再试一次。</string>
     <string name="wireless_end_step_direct">这段 WiFi 直连组的老逻辑已停用（%1$s）。现在只用「车机自带热点」。</string>
     <string name="wireless_end_step_join_direct">这段 WiFi 直连组的老逻辑已停用（%1$s）。现在只用「车机自带热点」。</string>

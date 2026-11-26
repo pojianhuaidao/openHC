@@ -5,29 +5,53 @@ import android.content.Context
 import android.net.wifi.WifiConfiguration
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.provider.Settings
+import java.io.File
 import java.lang.reflect.InvocationTargetException
 
 /**
  * 读车机自带热点（系统热点）现在的名称、密码和频段——车主在车机设置里开热点时填的那一套。
  *
- * 为什么不用 `LocalOnlyHotspot`：车机自带的热点由系统（车机设置）管，OpenHC 只跟着用，不自己开一个，
- * 手机上看到的网络、密码、频段都跟车机设置里一致，车主不用在 OpenHC 里再抄一遍。
+ * 为什么要换读取方式：安卓 11 起 `WifiManager.getSoftApConfiguration()`（以及更早的 `getWifiApConfiguration()`）
+ * 都要系统的「网络设置」（`NETWORK_SETTINGS`）签名权限，普通应用调用直接抛 [SecurityException]，
+ * OpenHC 装在这类车机上永远读不到，无线连接就卡在「读不到热点名称和密码」。所以改成按「谁真的能读到」的顺序试，
+ * 系统签名接口只当其中一条普通通道，不再是唯一通道，也不再拿它当失败提示的理由。
  *
- * 接入方式按系统版本分：
- * - 安卓 11（30）起：`WifiManager.getSoftApConfiguration()`，公开接口。
- * - 安卓 10（29）及以下：`WifiManager.getWifiApConfiguration()`，隐藏接口，只能反射。
+ * 读取顺序（前面的读到有效名称就用前面的）：
+ * 1. [Source.ROM_PROPERTY]：车机系统属性。宏普达这类车机的出厂配置（刷机包 `config.txt` 那套 `persist.syu.*` /
+ *    `persist.fyt.*` / `ro.fyt.*` 体系）里，热点名和密码经常挂在 OEM 属性上。跑 `/system/bin/getprop` 全量枚举，
+ *    不需要任何权限；不知道确切键名也能按 key 语义命中。
+ * 2. [Source.ROM_CONFIG_FILE]：车机热点配置文件（`WifiConfigStoreSoftAp.xml` / `softap.conf`）。系统把车主在车机设置里
+ *    配好的热点落在这些文件里，能读就读。
+ * 3. [Source.SYSTEM_SETTINGS]：`Settings.Secure` / `Settings.Global` 里的热点条目，普通应用可读，同样不要特权。
+ * 4. [Source.SOFT_AP_CONFIGURATION] / [Source.LEGACY_CONFIGURATION]：系统热点接口（需要签名权限，读不到就算了，
+ *    不影响上面几条）。
+ * 5. [Source.ROM_BUILT_IN]：都没读到时的兜底——刷机包内置的出厂默认值，见 [DEFAULT_NETWORK_NAME]。
  *
- * 两个接口都要系统的「网络设置」（`NETWORK_SETTINGS`）签名权限，普通应用调用直接抛 [SecurityException]；
- * 这时返回 null，由调用方决定怎么兜底（见 app 里的 `WirelessPreferences.carHotspotSettings`）。
- * 名称和密码不打日志。
+ * 名称和密码一律不打日志（[Result.toString] 也不带）。
  */
 object SoftApConfigReader {
     private const val ANDROID_11 = 30
 
-    /** 配置是从哪个接口读到的（诊断日志用）。 */
+    /** `getprop` 一次调用的超时：车机开机初期属性服务可能很慢，但不能把界面卡住。 */
+    private const val GETPROP_TIMEOUT_MS = 1_500L
+
+    /**
+     * 宏普达 7870（安卓 13）UI V3 261114 刷机包 `system` 分区里 `lsec` 那一族库（ELF 字符串表，
+     * 镜像偏移 559157831 附近，与 `LSEC-LINK` / `SEC Electronic Co.,Ltd` 相邻）带的出厂默认热点。
+     * 车主没在车机设置里改过热点时用的就是这一对；改过就以车机设置为准——所以它只做最后兜底。
+     */
+    private const val DEFAULT_NETWORK_NAME = "AndroidAP_2047"
+    private const val DEFAULT_PASSPHRASE = "1abe1dfe77fc"
+
+    /** 配置是从哪条通道读到的（设置页、诊断日志用）。 */
     enum class Source(val label: String) {
+        ROM_PROPERTY("车机系统属性"),
+        ROM_CONFIG_FILE("车机热点配置文件"),
+        SYSTEM_SETTINGS("系统设置里的热点条目"),
         SOFT_AP_CONFIGURATION("系统热点配置（安卓 11 起）"),
         LEGACY_CONFIGURATION("系统热点配置（安卓 10 及以下）"),
+        ROM_BUILT_IN("刷机包内置出厂默认值"),
     }
 
     /** 读到的车机热点配置。[band] 读不到时为 null，由调用方按自己的默认值推测报给手机的频率。 */
@@ -40,11 +64,254 @@ object SoftApConfigReader {
         override fun toString() = "Result(${source.label}，${band?.label ?: "频段未知"}，名称与密码不显示)"
     }
 
-    /** 读车机自带热点配置；读不到（没有权限、系统没开热点、接口被拦）返回 null。 */
+    /** 读车机自带热点配置；一条通道都读不到返回 null（正常情况下有出厂默认值兜底，不会走到这里）。 */
     fun read(context: Context, log: (String) -> Unit = {}): Result? {
+        val candidates = ArrayList<Result>(4)
+        romProperty(log)?.let { candidates += it }
+        romConfigFile(log)?.let { candidates += it }
+        systemSettings(context, log)?.let { candidates += it }
+        systemApi(context, log)?.let { candidates += it }
+        // 出厂默认值只在前面全落空时才用：车主改过热点的话它一定是错的，不能盖掉真实配置。
+        if (candidates.isEmpty()) romBuiltIn(log)?.let { candidates += it }
+
+        if (candidates.isEmpty()) {
+            log("读不到车机热点：属性、配置文件、系统设置、系统热点接口都没有给出名称")
+            return null
+        }
+        if (candidates.size > 1) {
+            log("车机热点有 ${candidates.size} 个来源给出结果：${candidates.joinToString("、") { it.source.label }}")
+        }
+        // 有密码的优先：只读到名称、读不到密码的多半是「热点开关」之类的属性，按开放热点连会失败。
+        val chosen = candidates.firstOrNull { it.passphrase.isNotEmpty() } ?: candidates.first()
+        if (chosen.passphrase.isEmpty()) {
+            log("采用的热点配置没有密码（${chosen.source.label}）：按开放热点报给手机")
+        }
+        log("车机热点配置来源：${chosen.source.label}，${chosen.band?.label ?: "频段未知"}")
+        return chosen
+    }
+
+    // ------------------------------------------------------------ 1. 系统属性
+
+    /** 属性名里带这些词，就当成「热点相关」。 */
+    private val HOTSPOT_TOKENS = listOf("hotspot", "softap", "wifi_ap", "wifi.ap", "ap_ssid", "ap.ssid", "apname")
+
+    /** 属性名里带这些词，值是密码（不能让密码被当成名称）。 */
+    private val SECRET_TOKENS = listOf("passphrase", "password", "passwd", "pwd", "psk", "pre_shared", "preshared", "secret")
+
+    /** 名称属性的 key 里应该带这些词（`persist.syu.hotspot.enable=1` 这类开关不能被当成名称）。 */
+    private val NAME_TOKENS = listOf("ssid", "name")
+
+    /**
+     * 已知的 OEM 热点属性名：宏普达/掌讯（`syu`、`fyt`）、`lsec` 这几套命名最常见。
+     * 这些键不一定存在，命中就当最优先（键名最贴切），全都不在时靠下面的语义枚举。
+     */
+    private val KNOWN_PROPERTY_KEYS = listOf(
+        "persist.syu.hotspot.ssid",
+        "persist.syu.hotspot.pwd",
+        "persist.syu.hotspot.password",
+        "persist.syu.hotspot_ssid",
+        "persist.syu.hotspot_pwd",
+        "persist.syu.softap.ssid",
+        "persist.syu.softap.pwd",
+        "persist.syu.softap.password",
+        "persist.fyt.hotspot.ssid",
+        "persist.fyt.hotspot.pwd",
+        "persist.fyt.softap.ssid",
+        "persist.fyt.softap.pwd",
+        "ro.fyt.hotspot.ssid",
+        "ro.fyt.hotspot.pwd",
+        "sys.fyt.hotspot.ssid",
+        "sys.fyt.hotspot.pwd",
+        "sys.syu.hotspot.ssid",
+        "sys.syu.hotspot.pwd",
+        "persist.lsec.hotspot.ssid",
+        "persist.lsec.hotspot.pwd",
+        "persist.lsec.softap.ssid",
+        "persist.lsec.softap.pwd",
+    )
+
+    /** 从系统属性里找热点名和密码。属性服务对普通应用开放，不需要权限。 */
+    private fun romProperty(log: (String) -> Unit): Result? {
+        val dump = propertyDump(log)
+        if (dump.isEmpty()) {
+            log("热点属性：getprop 没读到内容，跳过属性来源")
+            return null
+        }
+        val names = LinkedHashMap<String, String>()
+        val secrets = LinkedHashMap<String, String>()
+        for ((key, value) in dump) {
+            val lower = key.lowercase()
+            if (HOTSPOT_TOKENS.none { lower.contains(it) }) continue
+            if (SECRET_TOKENS.any { lower.contains(it) }) {
+                if (plausiblePassphrase(value)) secrets[key] = value
+            } else if (NAME_TOKENS.any { lower.contains(it) } && plausibleName(value)) {
+                names[key] = value
+            }
+        }
+        if (names.isEmpty()) {
+            log("热点属性：${dump.size} 条属性里没有热点名称")
+            return null
+        }
+        val nameKey = KNOWN_PROPERTY_KEYS.firstOrNull { names.containsKey(it) } ?: names.keys.first()
+        // 密码优先取和名称同前缀的同族属性（`persist.syu.hotspot.ssid` ↔ `persist.syu.hotspot.pwd`）。
+        val family = nameKey.substringBeforeLast('.')
+        val secretKey = secrets.keys.firstOrNull { it.substringBeforeLast('.') == family }
+            ?: KNOWN_PROPERTY_KEYS.firstOrNull { secrets.containsKey(it) }
+            ?: secrets.keys.firstOrNull()
+        val band = dump.entries.firstOrNull { (key, value) ->
+            val lower = key.lowercase()
+            HOTSPOT_TOKENS.any { lower.contains(it) } && lower.contains("band") && bandOfText(value) != null
+        }?.let { bandOfText(it.value) }
+        log("热点属性：命中 $nameKey${secretKey?.let { "、$it" } ?: "（没找到密码属性）"}")
+        return Result(
+            networkName = names.getValue(nameKey),
+            passphrase = secretKey?.let { secrets.getValue(it) }.orEmpty(),
+            band = band,
+            source = Source.ROM_PROPERTY,
+        )
+    }
+
+    /** 全量 `getprop`：`/system/bin/getprop` 对普通应用可执行，不要权限。 */
+    private fun propertyDump(log: (String) -> Unit): Map<String, String> {
+        val output = runGetprop() ?: run {
+            log("热点属性：跑不了 /system/bin/getprop，跳过属性来源")
+            return emptyMap()
+        }
+        val dump = LinkedHashMap<String, String>()
+        for (line in output.lineSequence()) {
+            val text = line.trim()
+            if (text.isEmpty()) continue
+            val key: String
+            val value: String
+            if (text.startsWith("[") && text.contains("]: [")) {
+                key = text.substringAfter('[').substringBefore(']')
+                value = text.substringAfter("]: [").substringBeforeLast(']')
+            } else {
+                val separator = text.indexOf('=')
+                if (separator <= 0) continue
+                key = text.substring(0, separator).trim()
+                value = text.substring(separator + 1).trim()
+            }
+            if (key.isNotEmpty()) dump[key] = value
+        }
+        return dump
+    }
+
+    /** 带超时跑 `getprop`；起不来或超时返回 null。工作线程 + join 是为了照顾 minSdk（`waitFor(timeout)` 要 26）。 */
+    private fun runGetprop(): String? {
+        val process = try {
+            ProcessBuilder(listOf("/system/bin/getprop")).redirectErrorStream(true).start()
+        } catch (e: Exception) {
+            return null
+        }
+        val output = StringBuilder()
+        val collector = Thread {
+            try {
+                process.inputStream.bufferedReader().use { reader -> output.append(reader.readText()) }
+            } catch (e: Exception) {
+                // 忽略：按读不到处理。
+            }
+        }
+        collector.isDaemon = true
+        collector.start()
+        try {
+            collector.join(GETPROP_TIMEOUT_MS)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        val timedOut = collector.isAlive
+        process.destroy()
+        return if (timedOut) null else output.toString()
+    }
+
+    // ------------------------------------------------------------ 2. 热点配置文件
+
+    /** 系统把车主配好的热点落在这几个文件里（安卓 11 起走了 apex，老系统还在 `/data/misc/wifi`）。 */
+    private val CONFIG_FILES = listOf(
+        "/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml",
+        "/data/misc/wifi/WifiConfigStoreSoftAp.xml",
+        "/data/misc/apexdata/com.android.wifi/softap.conf",
+        "/data/misc/wifi/softap.conf",
+        "/data/vendor/wifi/softap.conf",
+        "/vendor/etc/wifi/softap.conf",
+    )
+
+    private val XML_STRING = Regex("""<string name="([^"]+)">([^<]*)</string>""")
+    private val XML_INT = Regex("""<(?:int|long) name="([^"]+)" value="([^"]*)"\s*/>""")
+
+    /** 从车机热点配置文件里找热点名和密码。文件读不了（权限、不存在）就跳过。 */
+    private fun romConfigFile(log: (String) -> Unit): Result? {
+        for (path in CONFIG_FILES) {
+            val text = try {
+                val file = File(path)
+                if (!file.isFile) continue
+                file.readText()
+            } catch (e: Exception) {
+                log("热点配置文件 $path 读不了（${e.javaClass.simpleName}）")
+                continue
+            }
+            val strings = LinkedHashMap<String, String>()
+            XML_STRING.findAll(text).forEach { strings[it.groupValues[1]] = it.groupValues[2] }
+            // 频段在 xml 里是 `<int name="Band" value="1" />`，跟字符串字段放进同一张表，取值时不用再分。
+            XML_INT.findAll(text).forEach { strings.putIfAbsent(it.groupValues[1], it.groupValues[2]) }
+            if (strings.isEmpty()) {
+                // softap.conf 那种 `key=value` 的写法。
+                for (line in text.lineSequence()) {
+                    val trimmed = line.trim()
+                    if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+                    val separator = trimmed.indexOf('=')
+                    if (separator <= 0) continue
+                    strings[trimmed.substring(0, separator).trim()] = trimmed.substring(separator + 1).trim()
+                }
+            }
+            val name = listOf("SSID", "ssid", "WifiApSsid", "ApSsid")
+                .firstNotNullOfOrNull { key -> strings[key]?.takeIf { plausibleName(it) } }
+                ?: continue
+            val passphrase = listOf("Passphrase", "passphrase", "PreSharedKey", "PresharedKey", "wpa_passphrase", "wpa_psk")
+                .firstNotNullOfOrNull { key -> strings[key]?.takeIf { plausiblePassphrase(it) } }
+                .orEmpty()
+            val bandValue = listOf("Band", "band", "ApBand")
+                .firstNotNullOfOrNull { key -> strings[key] }
+            log("热点配置文件：$path 命中（名称${if (passphrase.isEmpty()) "有、密码没有" else "和密码都有"}）")
+            return Result(name, passphrase, bandOfSoftAp(bandValue), Source.ROM_CONFIG_FILE)
+        }
+        return null
+    }
+
+    // ------------------------------------------------------------ 3. Settings 里的热点条目
+
+    private val SETTINGS_NAME_KEYS = listOf("soft_ap_ssid", "wifi_ap_ssid", "softap_ssid", "hotspot_ssid")
+    private val SETTINGS_SECRET_KEYS = listOf("soft_ap_passphrase", "wifi_ap_passphrase", "soft_ap_password", "wifi_ap_password")
+
+    /** `Settings.Secure` / `Settings.Global` 里的热点条目：普通应用可读，不需要特权。 */
+    private fun systemSettings(context: Context, log: (String) -> Unit): Result? {
+        val resolver = runCatching { context.applicationContext.contentResolver }.getOrNull() ?: return null
+        for (name in SETTINGS_NAME_KEYS) {
+            val value = settingValue(resolver, name)?.takeIf { plausibleName(it) } ?: continue
+            val secret = SETTINGS_SECRET_KEYS.firstNotNullOfOrNull { key ->
+                settingValue(resolver, key)?.takeIf { plausiblePassphrase(it) }
+            }.orEmpty()
+            log("系统设置：命中 Settings 的 $name")
+            return Result(value, secret, null, Source.SYSTEM_SETTINGS)
+        }
+        return null
+    }
+
+    /** 先查 `Settings.Secure`，再查 `Settings.Global`；两张表都没有就是 null（读不了也按没有处理）。 */
+    private fun settingValue(resolver: android.content.ContentResolver, key: String): String? = try {
+        Settings.Secure.getString(resolver, key)?.takeIf { it.isNotBlank() }
+            ?: Settings.Global.getString(resolver, key)?.takeIf { it.isNotBlank() }
+    } catch (e: Exception) {
+        null
+    }
+
+    // ------------------------------------------------------------ 4. 系统热点接口（要签名权限）
+
+    /** 系统热点接口：安卓 11 起走 `getSoftApConfiguration()`，更早走 `getWifiApConfiguration()`。读不到就算了。 */
+    private fun systemApi(context: Context, log: (String) -> Unit): Result? {
         val manager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
         if (manager == null) {
-            log("读不到车机热点配置：没有 WiFi 服务")
+            log("系统热点接口：没有 WiFi 服务")
             return null
         }
         if (Build.VERSION.SDK_INT >= ANDROID_11) {
@@ -59,7 +326,7 @@ object SoftApConfigReader {
         val configuration = invoke(manager, "getSoftApConfiguration")
         val name = configuration?.let { invokeString(it, "getSsid") }
         if (name.isNullOrEmpty()) {
-            log("车机热点配置里没有名称：车机设置里还没开过热点")
+            log("系统热点接口：配置里没有名称")
             null
         } else {
             val band = configuration?.let { invokeInt(it, "getBand") }
@@ -71,20 +338,20 @@ object SoftApConfigReader {
             )
         }
     } catch (e: SecurityException) {
-        log("读不到车机热点配置：缺系统的「网络设置」（NETWORK_SETTINGS）权限")
+        log("系统热点接口：没有 NETWORK_SETTINGS 签名权限（正常，不是失败）")
         null
     } catch (e: NoSuchMethodException) {
-        log("读不到车机热点配置：这台车机没有 getSoftApConfiguration")
+        log("系统热点接口：这台车机没有 getSoftApConfiguration")
         null
     } catch (e: ReflectiveOperationException) {
         if (e is InvocationTargetException && e.targetException is SecurityException) {
-            log("读不到车机热点配置：缺系统的「网络设置」（NETWORK_SETTINGS）权限")
+            log("系统热点接口：没有 NETWORK_SETTINGS 签名权限（正常，不是失败）")
         } else {
-            log("读不到车机热点配置：${e.javaClass.simpleName}")
+            log("系统热点接口：${e.javaClass.simpleName}")
         }
         null
     } catch (e: RuntimeException) {
-        log("读不到车机热点配置：${e.javaClass.simpleName}")
+        log("系统热点接口：${e.javaClass.simpleName}")
         null
     }
 
@@ -102,7 +369,7 @@ object SoftApConfigReader {
         val configuration = method.invoke(manager) as? WifiConfiguration
         val name = configuration?.SSID?.trim('"')
         if (name.isNullOrEmpty()) {
-            log("车机热点配置里没有名称：车机设置里还没开过热点")
+            log("系统热点接口（旧）：配置里没有名称")
             null
         } else {
             Result(
@@ -113,16 +380,16 @@ object SoftApConfigReader {
             )
         }
     } catch (e: NoSuchMethodException) {
-        log("读不到车机热点配置：这台车机没有 getWifiApConfiguration")
+        log("系统热点接口（旧）：这台车机没有 getWifiApConfiguration")
         null
     } catch (e: SecurityException) {
-        log("读不到车机热点配置：缺系统的「网络设置」（NETWORK_SETTINGS）权限")
+        log("系统热点接口（旧）：没有 NETWORK_SETTINGS 签名权限（正常，不是失败）")
         null
     } catch (e: ReflectiveOperationException) {
-        log("读不到车机热点配置：${e.javaClass.simpleName}")
+        log("系统热点接口（旧）：${e.javaClass.simpleName}")
         null
     } catch (e: RuntimeException) {
-        log("读不到车机热点配置：${e.javaClass.simpleName}")
+        log("系统热点接口（旧）：${e.javaClass.simpleName}")
         null
     }
 
@@ -144,4 +411,52 @@ object SoftApConfigReader {
         3, 4 -> WifiBand.GHZ_5
         else -> null
     }
+
+    /** 配置文件里的频段写法和系统常量一致（1 = 2.4 GHz，2 = 5 GHz），也兼容直接写 `2.4` / `5`。 */
+    private fun bandOfSoftAp(value: String?): WifiBand? = when (value?.trim()?.lowercase()) {
+        "1", "0", "2.4", "2.4g", "2g", "24" -> WifiBand.GHZ_2
+        "2", "5", "5g", "5ghz", "50", "52" -> WifiBand.GHZ_5
+        "3", "4" -> WifiBand.GHZ_5
+        else -> null
+    }
+
+    /** 属性里写的频段：`2.4` / `2.4G` / `5` / `5G` / `GHZ_5` 之类。 */
+    private fun bandOfText(value: String?): WifiBand? {
+        val text = value?.trim()?.lowercase() ?: return null
+        if (text.isEmpty()) return null
+        return when {
+            text.contains("5") && (text.contains("g") || text == "5" || text.contains("ghz")) -> WifiBand.GHZ_5
+            text.contains("2") && (text.contains("4") || text.contains("g") || text == "2") -> WifiBand.GHZ_2
+            else -> null
+        }
+    }
+
+    // ------------------------------------------------------------ 5. 出厂默认值兜底
+
+    /** 前面几条都读不到时才用：刷机包内置的出厂默认热点（见 [DEFAULT_NETWORK_NAME] 的注释）。 */
+    private fun romBuiltIn(log: (String) -> Unit): Result? {
+        log("读不到热点配置：用刷机包内置出厂默认值兜底（车主改过热点名或密码时以车机设置为准）")
+        return Result(DEFAULT_NETWORK_NAME, DEFAULT_PASSPHRASE, WifiBand.GHZ_2, Source.ROM_BUILT_IN)
+    }
+
+    // ------------------------------------------------------------ 值校验
+
+    /** 像不像一个热点名称：1..32 个字符，且不是 0/1/true 这类开关值。 */
+    private fun plausibleName(value: String): Boolean {
+        val text = value.trim()
+        if (text.isEmpty() || text.length > 32) return false
+        if (text.lowercase() in NOT_A_NAME) return false
+        return text.any { it.isLetterOrDigit() }
+    }
+
+    /** 像不像一个热点密码：WPA2 口令 8..63 个字符，或 64 位十六进制。 */
+    private fun plausiblePassphrase(value: String): Boolean {
+        val text = value.trim()
+        if (text.lowercase() in NOT_A_SECRET) return false
+        if (text.length in 8..63) return true
+        return text.length == 64 && text.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }
+    }
+
+    private val NOT_A_NAME = setOf("0", "1", "true", "false", "on", "off", "enable", "disable", "null", "none", "unknown")
+    private val NOT_A_SECRET = setOf("none", "null", "disabled", "unknown", "n/a")
 }

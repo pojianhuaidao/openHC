@@ -37,8 +37,9 @@ class WirelessPreferences(context: Context) {
     val carHotspot: Boolean get() = true
 
     /**
-     * 这次无线连接用的车机自带热点：只认系统热点配置（[SoftApConfigReader]），也就是车主在车机设置里开热点时填的那一套。
-     * 读不到就是 null，由调用方提示「缺系统热点配置 / 要系统签名权限」，不在 OpenHC 里再手填一遍。
+     * 这次无线连接用的车机自带热点：只认车机自己的热点配置（[SoftApConfigReader]），也就是车主在车机设置里开热点时填的那一套。
+     * 读取顺序是「系统属性 → 热点配置文件 → 系统设置条目 → 系统热点接口 → 刷机包内置出厂默认值」，
+     * 前四条都读不到才会走到出厂默认值，不需要系统签名权限。全都读不到才是 null。
      */
     fun carHotspotSettings(): CarHotspotSettings? {
         val system = carHotspotReading() ?: return null

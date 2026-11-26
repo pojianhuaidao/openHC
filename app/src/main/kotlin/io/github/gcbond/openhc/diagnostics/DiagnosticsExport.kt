@@ -156,7 +156,7 @@ internal object DiagnosticsExport {
         return when {
             reading != null && reading.networkName.isNotEmpty() ->
                 "${reading.source.label}，${reading.band?.label ?: "频段未知"}"
-            else -> "读不到：缺系统的「网络设置」（NETWORK_SETTINGS）权限，或车机还没开过一次热点"
+            else -> "读不到：属性、热点配置文件、系统设置条目、系统热点接口都没有给出名称"
         }
     }
 
