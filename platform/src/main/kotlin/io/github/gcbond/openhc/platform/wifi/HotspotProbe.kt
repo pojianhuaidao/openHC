@@ -1,6 +1,7 @@
 package io.github.gcbond.openhc.platform.wifi
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.wifi.ScanResult
@@ -127,6 +128,7 @@ object HotspotProbe {
 
     // ------------------------------------------------------------ 扫描核对
 
+    @SuppressLint("MissingPermission") // 调前已自查权限，缺权限时直接给结论，不扫
     private fun readScans(context: Context): Pair<List<ScanResult>?, String?> {
         val manager = try {
             context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
