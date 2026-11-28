@@ -189,7 +189,13 @@ class HiCarAuthSession(
                 }
                 is AccessoryAction.Failed -> {
                     isFinished = true
-                    actions += HiCarAuthAction.Failed(action.failure)
+                    val failure = action.failure
+                    if (failure is AuthFailure.Peer && mode == AuthMode.TRUSTED_RECONNECT) {
+                        actions += HiCarAuthAction.Note(
+                            "免码回连被手机拒绝（errorCode=${failure.errorCode}）：本机这台的配对记录已经删掉，下次连接会重新走输码配对",
+                        )
+                    }
+                    actions += HiCarAuthAction.Failed(failure)
                 }
             }
         }

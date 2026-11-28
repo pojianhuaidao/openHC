@@ -44,6 +44,28 @@ internal object InterfaceAddresses {
     }
 
     /**
+     * 网卡硬件地址的文本：先问系统，系统不给（安卓 11 起普通应用一般拿不到网卡 MAC）再读
+     * `/sys/class/net/<网卡>/address`。热点必须给出真实的 BSSID，手机按 BSSID 精确找网。
+     */
+    fun hardwareAddressText(name: String): String? {
+        try {
+            MacText.of(NetworkInterface.getByName(name)?.hardwareAddress)?.let { return it }
+        } catch (e: SocketException) {
+            // 系统这条路不给，下面读 sysfs。
+        } catch (e: RuntimeException) {
+            // 同上。
+        }
+        return try {
+            val file = java.io.File("/sys/class/net/$name/address")
+            if (!file.canRead()) null else MacText.normalize(file.readText())
+        } catch (e: java.io.IOException) {
+            null
+        } catch (e: RuntimeException) {
+            null
+        }
+    }
+
+    /**
      * 网卡 [name] 上按 EUI-64 生成的 IPv6 链路本地地址反推出的 MAC（[MacText.fromLinkLocal]）；网卡不在、没有这种地址
      * （例如按隐私规则随机生成）返回 null。热点、直连网卡的链路本地地址多数按网卡 MAC 生成（2026-11 比亚迪安卓 10 实车核对一致），
      * 车机自己连 WiFi 的网卡则多半按隐私规则生成，推不出。

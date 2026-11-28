@@ -106,13 +106,19 @@ class CarHotspot(
         }
         val (iface, ip) = picked
         val hardware = InterfaceAddresses.hardwareAddress(iface)
+        val hardwareText = MacText.of(hardware) ?: InterfaceAddresses.hardwareAddressText(iface)
         val linkLocal = InterfaceAddresses.linkLocalMac(iface)
-        val (bssid, macSource) = LocalHotspotRules.pickBssid(null, hardware, null, linkLocal)
+        val (bssid, macSource) =
+            if (hardwareText != null) hardwareText to HotspotMacSource.INTERFACE
+            else LocalHotspotRules.pickBssid(null, hardware, null, linkLocal)
         log(
-            "热点网卡 $iface（$ip）：硬件地址 ${MacText.mask(MacText.of(hardware) ?: "读不到")}，" +
+            "热点网卡 $iface（$ip）：硬件地址 ${MacText.mask(hardwareText ?: "读不到")}，" +
                 "由 IPv6 链路本地地址反推 ${MacText.mask(linkLocal ?: "推不出")}；BSSID 用 ${macSource.label}",
         )
-        InterfaceAddresses.crossCheck(MacText.of(hardware), linkLocal)?.let(log)
+        InterfaceAddresses.crossCheck(hardwareText, linkLocal)?.let(log)
+        if (macSource == HotspotMacSource.LINK_LOCAL) {
+            log("热点 BSSID 是 IPv6 反推的：安卓默认按隐私规则生成链路本地地址，反推出来的可能不是真 BSSID，手机照它找不到热点")
+        }
         if (macSource == HotspotMacSource.PLACEHOLDER) log("读不到热点的真实地址，连接串里用占位值：手机认不出这个热点，多半连不上")
         val (estimated, estimatedSource) = LocalHotspotRules.estimateFrequency(HotspotBandHint(settings.band, 0))
         // 频率是推测值时，用系统扫描里的同名热点校正一次（只认地址对得上、或唯一同名的那条）；扫不到就保持推测值。

@@ -102,6 +102,9 @@ class KotlinAccessoryAuthenticator(
             // 识别错误通知时字段名区分大小写。
             val errorCode = (root["payload"] as? JsonObject)?.get("errorCode").numberAsInt() ?: HcError.INPUT_ERROR.code
             finish()
+            // 免码回连被手机拒了：手机那边的配对状态和本机的对不上（常见于一次配对认证成功、但会话没跑完，手机没存下密钥）。
+            // 删掉本机这台的配对记录，它下次再来就按「没有记录」处理，重新走 PIN 配对，不至于每次都卡在这儿。
+            if (pin == null && peerTrusted) trustStore.removePeer(serviceId, peerId)
             return listOf(AccessoryAction.Failed(AuthFailure.Peer(errorCode)))
         }
         return receive(root)
