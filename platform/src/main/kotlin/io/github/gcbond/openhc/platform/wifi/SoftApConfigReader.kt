@@ -87,6 +87,13 @@ object SoftApConfigReader {
             log("采用的热点配置没有密码（${chosen.source.label}）：按开放热点报给手机")
         }
         log("车机热点配置来源：${chosen.source.label}，${chosen.band?.label ?: "频段未知"}")
+        if (chosen.source == Source.ROM_BUILT_IN) {
+            log(
+                "这条配置不是从车机系统里读到的，是刷机包里的出厂默认值（名称 ${HotspotProbe.nameFact(chosen.networkName)}，" +
+                    "口令指纹 ${HotspotProbe.digest(chosen.passphrase)}）：手机连不上多半就是名称或口令跟车机实际不符；" +
+                    "请把车机设置里显示的热点名跟上面的指纹对一下，不一致就在设置里手填热点名称和密码",
+            )
+        }
         return chosen
     }
 
@@ -440,6 +447,10 @@ object SoftApConfigReader {
     /** 前面几条都读不到时才用：刷机包内置的出厂默认热点（见 [DEFAULT_NETWORK_NAME] 的注释）。 */
     private fun romBuiltIn(log: (String) -> Unit): Result? {
         log("读不到热点配置：用刷机包内置出厂默认值兜底（车主改过热点名或密码时以车机设置为准）")
+        log(
+            "兜底值只是猜的：名称 ${HotspotProbe.nameFact(DEFAULT_NETWORK_NAME)}，口令长度 ${DEFAULT_PASSPHRASE.length}、" +
+                "指纹 ${HotspotProbe.digest(DEFAULT_PASSPHRASE)}",
+        )
         return Result(DEFAULT_NETWORK_NAME, DEFAULT_PASSPHRASE, WifiBand.GHZ_2, Source.ROM_BUILT_IN)
     }
 

@@ -12,6 +12,7 @@ import io.github.gcbond.openhc.IdentityLoader
 import io.github.gcbond.openhc.connection.DeviceInfo
 import io.github.gcbond.openhc.connection.UsbAutoConnect
 import io.github.gcbond.openhc.identity.BuildStamp
+import io.github.gcbond.openhc.platform.wifi.HotspotProbe
 import io.github.gcbond.openhc.platform.wifi.SoftApConfigReader
 import io.github.gcbond.openhc.settings.AppSettings
 import io.github.gcbond.openhc.settings.WirelessPreferences
@@ -130,7 +131,7 @@ internal object DiagnosticsExport {
             "这一份安装包" to BuildStamp.of(app),
             "系统读得到车机蓝牙地址" to yesNo(DeviceInfo.systemBluetoothAddress() != null),
             "只用数据线连接" to yesNo(wireless.wiredOnly),
-            "无线方式" to "车机自带热点（固定）",
+            "无线方式" to "车机自带热点（车机没开就自动打开；本版不做本地热点与直连组）",
             "车机热点配置" to hotspotFact(app),
             "自动连接手机" to yesNo(wireless.connectOnBluetooth),
             "用无线连成功过的手机" to "${wireless.knownPhones.size} 台",
@@ -151,11 +152,13 @@ internal object DiagnosticsExport {
         is IdentityLoader.Result.Invalid -> "不能用（${loaded.reason}）"
     }
 
-    /** 车机热点配置从哪来的（不含名称与密码）。 */
+    /** 车机热点配置从哪来的（不含名称与密码明文，只给名称指纹）。 */
     private fun hotspotFact(app: Context): String {
         val reading = SoftApConfigReader.read(app)
-        return if (reading != null && reading.networkName.isNotEmpty()) "${reading.source.label}，${reading.band?.label ?: "频段未知"}"
-        else "读不到：属性、热点配置文件、系统设置条目、系统热点接口都没有给出名称"
+        if (reading == null || reading.networkName.isEmpty()) return "读不到：属性、热点配置文件、系统设置条目、系统热点接口都没有给出名称"
+        val trust = if (reading.source == SoftApConfigReader.Source.ROM_BUILT_IN) "出厂默认值，猜的，手机连不上就先怀疑它" else "从车机系统里读到的"
+        val passphrase = if (reading.passphrase.isEmpty()) "口令空（按开放热点报）" else "口令指纹 ${HotspotProbe.digest(reading.passphrase)}"
+        return "${reading.source.label}，${reading.band?.label ?: "频段未知"}，名称${HotspotProbe.nameFact(reading.networkName)}，$passphrase，$trust"
     }
 
     private fun yesNo(value: Boolean) = if (value) "是" else "否"

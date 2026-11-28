@@ -54,6 +54,9 @@ class CarHotspot(
     private var deadline = 0L
     private var ready: LocalHotspot? = null
 
+    /** [watch] 调了几次：每 [WATCH_PROBE_EVERY] 次打一次热点复盘。 */
+    private var watchTicks = 0
+
     /** 自动打开前的网卡快照：打开后新出现的地址最像热点。 */
     private var before: Map<String, Set<String>> = emptyMap()
 
@@ -111,12 +114,20 @@ class CarHotspot(
         )
         InterfaceAddresses.crossCheck(MacText.of(hardware), linkLocal)?.let(log)
         if (macSource == HotspotMacSource.PLACEHOLDER) log("读不到热点的真实地址，连接串里用占位值：手机认不出这个热点，多半连不上")
-        val (frequency, frequencySource) = LocalHotspotRules.estimateFrequency(HotspotBandHint(settings.band, 0))
+        val (estimated, estimatedSource) = LocalHotspotRules.estimateFrequency(HotspotBandHint(settings.band, 0))
+        // 频率是推测值时，用系统扫描里的同名热点校正一次（只认地址对得上、或唯一同名的那条）；扫不到就保持推测值。
+        val measured = if (estimatedSource.verified) null else HotspotProbe.measuredAp(app, settings.networkName, bssid)
+        val frequency = measured?.frequencyMhz ?: estimated
+        val frequencySource = if (frequency == estimated) estimatedSource else HotspotFrequencySource.REPORTED
+        if (measured != null && measured.frequencyMhz != estimated) {
+            log("热点频率按扫描到的同名热点改成 ${measured.frequencyMhz} MHz（原推测 $estimated MHz）")
+        }
         val hotspot = LocalHotspot(
             ip, settings.networkName, bssid, settings.passphrase, frequency, iface, macSource, frequencySource, HotspotSecurity.OK,
         )
         ready = hotspot
         log("车机自带热点就绪：$hotspot；频率：${frequencySource.label}")
+        probe(hotspot)
         events.onReady(hotspot)
         handler.postDelayed(watch, WATCH_MS)
     }
@@ -130,7 +141,34 @@ class CarHotspot(
             events.onLost("车机自带热点关了（网卡 ${current.interfaceName} 上没有地址了）")
             return
         }
+        // 等手机加入、连端口这段时间里每 10 秒复查一次：手机有没有出现在热点上，日志进诊断包。
+        watchTicks++
+        if (watchTicks % WATCH_PROBE_EVERY == 0) {
+            val line = try {
+                HotspotProbe.joinFact(current.interfaceName)
+            } catch (e: Throwable) {
+                "热点复盘没能做完（${e.message ?: e.javaClass.simpleName}）"
+            }
+            log(line)
+        }
         handler.postDelayed(watch, WATCH_MS)
+    }
+
+    /** 就绪时做一次只读自检：每一行都进 logcat，随诊断包导出。 */
+    private fun probe(hotspot: LocalHotspot) {
+        val lines = try {
+            HotspotProbe.report(
+                app,
+                hotspot.interfaceName,
+                hotspot.networkName,
+                hotspot.bssid,
+                hotspot.frequencyMhz,
+                hotspot.frequencySource.verified,
+            )
+        } catch (e: Throwable) {
+            listOf("热点自检没能做完（${e.message ?: e.javaClass.simpleName}）")
+        }
+        lines.forEach(log)
     }
 
     /** 车机作为终端连着别的 WiFi 时的 IPv4：选热点网卡时排除它。 */
@@ -149,5 +187,8 @@ class CarHotspot(
         const val FIND_WAIT_MS = 5_000L
         const val POLL_MS = 500L
         const val WATCH_MS = 2_000L
+
+        /** 每复查这么多次（[WATCH_MS] × N）打一次热点复盘，别把日志刷满。 */
+        private const val WATCH_PROBE_EVERY = 5
     }
 }
