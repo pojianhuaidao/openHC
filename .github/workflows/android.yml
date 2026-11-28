@@ -44,10 +44,17 @@ jobs:
             exit 0
           fi
           mkdir -p "${HOME}/.android"
+          dir="${RUNNER_TEMP}/openhc-debug-sign"
+          mkdir -p "$dir"
+          ks="${dir}/debug.keystore"
           # secret 可能被写入时的编辑器带入换行/空白，先清干净再解码，否则 base64 -d 报 invalid input。
-          printf '%s' "${DEBUG_KEYSTORE_BASE64}" | tr -d '\r\n\t ' | base64 -d > "${HOME}/.android/debug.keystore"
-          chmod 600 "${HOME}/.android/debug.keystore"
-          keytool -list -keystore "${HOME}/.android/debug.keystore" -storepass android 2>/dev/null | grep -i androiddebugkey
+          printf '%s' "${DEBUG_KEYSTORE_BASE64}" | tr -d '\r\n\t ' | base64 -d > "${ks}"
+          chmod 600 "${ks}"
+          keytool -list -keystore "${ks}" -storepass android | grep -i androiddebugkey
+          # app/build.gradle.kts 按这个变量显式绑定 debug 签名，不靠 AGP 去猜默认路径。
+          echo "OPENHC_DEBUG_KEYSTORE=${ks}" >> "$GITHUB_ENV"
+          # 同时放到 AGP 默认位置，作为其他任务的兜底。
+          cp "${ks}" "${HOME}/.android/debug.keystore"
           echo "已使用固定调试签名密钥，后续包可直接覆盖安装"
       - name: 注入连接参数 openhc-identity.json
         id: identity
@@ -82,6 +89,17 @@ jobs:
           echo "have_identity=1" >> "$GITHUB_OUTPUT"
       - name: 检查并构建调试包
         run: ./gradlew --console=plain check assembleDebug
+      - name: 打印安装包签名指纹（覆盖安装的前提）
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          apksigner=$(ls -1 "$sdk"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1 || true)
+          if [ -z "${apksigner}" ]; then
+            echo "::warning::没找到 apksigner，跳过签名指纹"
+            exit 0
+          fi
+          "$apksigner" verify --print-certs "$apk" | grep -iE "certificate SHA-256 digest"
       - name: 校验连接参数确实打进了 APK（内容级）
         if: steps.identity.outputs.have_identity == '1'
         run: |

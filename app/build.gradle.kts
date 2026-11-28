@@ -56,6 +56,21 @@ android {
     }
 
     signingConfigs {
+        // 固定调试签名：CI 用 secret 里的 keystore 落到 runner 上，路径由 OPENHC_DEBUG_KEYSTORE 给出。
+        // 显式绑定而不依赖 AGP 去猜 ~/.android/debug.keystore，否则每次 runner 换一个随机密钥，
+        // 签名指纹每次都变，设备上已有的包就只能卸载重装。
+        val fixedDebugKeystore = (
+            providers.environmentVariable("OPENHC_DEBUG_KEYSTORE").orNull
+                ?: localProperties.getProperty("openhc.debug.keystore")
+            )?.takeIf { it.isNotBlank() }?.let { file(it) }
+        fixedDebugKeystore?.takeIf { it.isFile }?.let { keystore ->
+            create("fixedDebug") {
+                storeFile = keystore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
         signingProperties?.let { props ->
             create("release") {
                 storeFile = file(props.getProperty("storeFile"))
@@ -67,6 +82,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            // 有固定密钥就用它，没有就退回 AGP 自动生成的 debug 签名（本机开发不受影响）。
+            signingConfig = signingConfigs.findByName("fixedDebug") ?: signingConfigs.findByName("debug")
+        }
         release {
             // 代码压缩等协议层稳定后再开；开之前要先补齐保留规则。
             isMinifyEnabled = false
