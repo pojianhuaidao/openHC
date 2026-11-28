@@ -41,11 +41,14 @@ class WirelessPreferences(context: Context) {
     val usesWifiDirect: Boolean get() = wifiDirect && !carHotspot && wifiDirectSupported
 
     /**
-     * 无线方式选「车机自带热点」（试验，默认关）：车主先在车机设置里打开车机自带的热点，OpenHC 不开本地热点，
+     * 无线方式选「车机自带热点」（本定制版默认开）：车主先在车机设置里打开车机自带的热点，OpenHC 不开本地热点，
      * 用车主填的热点名、密码和频段（[carHotspotSettings]）。和 [wifiDirect] 二选一，设置页保证只开一个。
+     *
+     * 上游 0.3.0 把这里改成默认关，老用户身上没有这个键，于是落到「车机自己开本地热点」：车机系统热点开着时
+     * 必然开热点失败，还会提示车主去关掉系统热点，与本定制版「只用系统自带热点」相反，所以默认值恢复为开。
      */
     var carHotspot: Boolean
-        get() = prefs.getBoolean(KEY_CAR_HOTSPOT, false)
+        get() = prefs.getBoolean(KEY_CAR_HOTSPOT, true)
         set(value) = prefs.edit { putBoolean(KEY_CAR_HOTSPOT, value) }
 
     /** 车机自带热点的名称（车主填的，原样）。 */
