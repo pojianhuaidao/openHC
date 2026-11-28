@@ -44,7 +44,8 @@ jobs:
             exit 0
           fi
           mkdir -p "${HOME}/.android"
-          printf '%s' "${DEBUG_KEYSTORE_BASE64}" | base64 -d > "${HOME}/.android/debug.keystore"
+          # secret 可能被写入时的编辑器带入换行/空白，先清干净再解码，否则 base64 -d 报 invalid input。
+          printf '%s' "${DEBUG_KEYSTORE_BASE64}" | tr -d '\r\n\t ' | base64 -d > "${HOME}/.android/debug.keystore"
           chmod 600 "${HOME}/.android/debug.keystore"
           keytool -list -keystore "${HOME}/.android/debug.keystore" -storepass android 2>/dev/null | grep -i androiddebugkey
           echo "已使用固定调试签名密钥，后续包可直接覆盖安装"
