@@ -176,7 +176,9 @@ private fun CarHotspotFields(state: WirelessSettingsState) {
     LaunchedEffect(Unit) {
         CarHotspotAutoReader.warmUp(context)
         repeat(20) {
-            val name = CarHotspotAutoReader.cached()?.networkName
+            // 只认真从车机系统里读到的名称：刷机包内置出厂默认值多半已经过时，显示成「已读到」反而误导车主。
+            val reading = CarHotspotAutoReader.cached()?.takeIf { it.confident }
+            val name = reading?.networkName
             if (!name.isNullOrEmpty()) {
                 detected = name
                 return@LaunchedEffect

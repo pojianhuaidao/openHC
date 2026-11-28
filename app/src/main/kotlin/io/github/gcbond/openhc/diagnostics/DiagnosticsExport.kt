@@ -133,6 +133,7 @@ internal object DiagnosticsExport {
             "只用数据线连接" to yesNo(wireless.wiredOnly),
             "无线方式" to "车机自带热点（车机没开就自动打开；本版不做本地热点与直连组）",
             "车机热点配置" to hotspotFact(app),
+            "自建热点（备选路线）" to HotspotProbe.planBFact(app),
             "自动连接手机" to yesNo(wireless.connectOnBluetooth),
             "用无线连成功过的手机" to "${wireless.knownPhones.size} 台",
             "插线时不再弹窗" to yesNo(UsbAutoConnect.isEnabled(app)),
@@ -155,8 +156,11 @@ internal object DiagnosticsExport {
     /** 车机热点配置从哪来的（不含名称与密码明文，只给名称指纹）。 */
     private fun hotspotFact(app: Context): String {
         val reading = SoftApConfigReader.read(app)
-        if (reading == null || reading.networkName.isEmpty()) return "读不到：属性、热点配置文件、系统设置条目、系统热点接口都没有给出名称"
-        val trust = if (reading.source == SoftApConfigReader.Source.ROM_BUILT_IN) "出厂默认值，猜的，手机连不上就先怀疑它" else "从车机系统里读到的"
+        if (reading == null || reading.networkName.isEmpty() || !reading.confident) {
+            return "读不到：属性、热点配置文件、系统设置条目、系统热点接口都没有给出名称，" +
+                "车主要去设置页手填车机设置里显示的热点名和密码（连过原厂 HiCar 后每次都不一样）"
+        }
+        val trust = "从车机系统里读到的"
         val passphrase = if (reading.passphrase.isEmpty()) "口令空（按开放热点报）" else "口令指纹 ${HotspotProbe.digest(reading.passphrase)}"
         return "${reading.source.label}，${reading.band?.label ?: "频段未知"}，名称${HotspotProbe.nameFact(reading.networkName)}，$passphrase，$trust"
     }

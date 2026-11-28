@@ -26,7 +26,8 @@ import java.lang.reflect.InvocationTargetException
  * 3. [Source.SYSTEM_SETTINGS]：`Settings.Secure` / `Settings.Global` 里的热点条目，普通应用可读，同样不要特权。
  * 4. [Source.SOFT_AP_CONFIGURATION] / [Source.LEGACY_CONFIGURATION]：系统热点接口（需要签名权限，读不到就算了，
  *    不影响上面几条）。
- * 5. [Source.ROM_BUILT_IN]：都没读到时的兜底——刷机包内置的出厂默认值，见 [DEFAULT_NETWORK_NAME]。
+ * 全都没读到就返回 null，设置页提示车主把车机设置里显示的热点名和密码手填进来（[Source.ROM_BUILT_IN] 那对出厂默认值
+ * 只在日志里留个指纹供比对，不再当配置返回：连过一次原厂 HiCar 之后它就一定是错的）。
  *
  * 名称和密码一律不打日志（[Result.toString] 也不带）。
  */
@@ -44,14 +45,20 @@ object SoftApConfigReader {
     private const val DEFAULT_NETWORK_NAME = "AndroidAP_2047"
     private const val DEFAULT_PASSPHRASE = "1abe1dfe77fc"
 
-    /** 配置是从哪条通道读到的（设置页、诊断日志用）。 */
-    enum class Source(val label: String) {
+    /**
+     * 配置是从哪条通道读到的（设置页、诊断日志用）。
+     *
+     * [confident] 为 false 表示这条配置是**猜的**：车主改过车机热点、或者连过一次原厂 HiCar（名和密码每次都换）之后，
+     * 出厂默认值必然不对，拿它报给手机只会让手机去连一张不存在的网络，无线永远连不上。所以这种结果只能进日志
+     * 供比对，不能拿去连接——设置页据此提示车主手填。
+     */
+    enum class Source(val label: String, val confident: Boolean = true) {
         ROM_PROPERTY("车机系统属性"),
         ROM_CONFIG_FILE("车机热点配置文件"),
         SYSTEM_SETTINGS("系统设置里的热点条目"),
         SOFT_AP_CONFIGURATION("系统热点配置（安卓 11 起）"),
         LEGACY_CONFIGURATION("系统热点配置（安卓 10 及以下）"),
-        ROM_BUILT_IN("刷机包内置出厂默认值"),
+        ROM_BUILT_IN("刷机包内置出厂默认值（猜的，不能用来连接）", confident = false),
     }
 
     /** 读到的车机热点配置。[band] 读不到时为 null，由调用方按自己的默认值推测报给手机的频率。 */
@@ -61,21 +68,31 @@ object SoftApConfigReader {
         val band: WifiBand?,
         val source: Source,
     ) {
+        /** 这份配置是不是真从车机系统里读到的（false = 猜的，不能拿去连手机）。 */
+        val confident: Boolean get() = source.confident
+
         override fun toString() = "Result(${source.label}，${band?.label ?: "频段未知"}，名称与密码不显示)"
     }
 
-    /** 读车机自带热点配置；一条通道都读不到返回 null（正常情况下有出厂默认值兜底，不会走到这里）。 */
+    /**
+     * 读车机自带热点配置；一条通道都读不到返回 **null**。
+     *
+     * 出厂默认值不再当「读到的配置」返回：宏普达刷机包里那对 `AndroidAP_2047` 只在车主没动过热点时才对，
+     * 连过一次原厂 HiCar（每次热点名和密码都换）之后它必然错，按它报给手机等于把手机引到一张不存在的网络上
+     * ——之前无线连不上就是这么来的。所以读不到就返回 null，由设置页提示车主手填；[romBuiltIn] 只在日志里留个
+     * 指纹，供车主拿车机设置里显示的热点名来比对。
+     */
     fun read(context: Context, log: (String) -> Unit = {}): Result? {
         val candidates = ArrayList<Result>(4)
         romProperty(log)?.let { candidates += it }
         romConfigFile(log)?.let { candidates += it }
         systemSettings(context, log)?.let { candidates += it }
         systemApi(context, log)?.let { candidates += it }
-        // 出厂默认值只在前面全落空时才用：车主改过热点的话它一定是错的，不能盖掉真实配置。
-        if (candidates.isEmpty()) romBuiltIn(log)?.let { candidates += it }
 
         if (candidates.isEmpty()) {
             log("读不到车机热点：属性、配置文件、系统设置、系统热点接口都没有给出名称")
+            // 只写一行「出厂默认值长什么样」进日志（供比对），绝不返回它去连接。
+            romBuiltIn(log)
             return null
         }
         if (candidates.size > 1) {
@@ -87,13 +104,6 @@ object SoftApConfigReader {
             log("采用的热点配置没有密码（${chosen.source.label}）：按开放热点报给手机")
         }
         log("车机热点配置来源：${chosen.source.label}，${chosen.band?.label ?: "频段未知"}")
-        if (chosen.source == Source.ROM_BUILT_IN) {
-            log(
-                "这条配置不是从车机系统里读到的，是刷机包里的出厂默认值（名称 ${HotspotProbe.nameFact(chosen.networkName)}，" +
-                    "口令指纹 ${HotspotProbe.digest(chosen.passphrase)}）：手机连不上多半就是名称或口令跟车机实际不符；" +
-                    "请把车机设置里显示的热点名跟上面的指纹对一下，不一致就在设置里手填热点名称和密码",
-            )
-        }
         return chosen
     }
 
@@ -101,6 +111,16 @@ object SoftApConfigReader {
 
     /** 属性名里带这些词，就当成「热点相关」。 */
     private val HOTSPOT_TOKENS = listOf("hotspot", "softap", "wifi_ap", "wifi.ap", "ap_ssid", "ap.ssid", "apname")
+
+    /**
+     * 原厂 HiCar（华为/鸿蒙车机互联）自己开的那张热点的属性命名空间：名和密码由系统应用 `com.huawei.hicar` 写，
+     * 键名里带 `hicar` / `huawei`（`persist.huawei.hicar.hotspot.ssid` 这种）。
+     *
+     * 单独一组、不并进 [HOTSPOT_TOKENS]：这类命名空间下还有蓝牙名、产品名、型号一大堆属性，
+     * 一律当热点名会把 `ro.huawei.product.name` 之类误当热点名，反而盖掉真正读到的配置。
+     * 所以只有键名同时带 `ssid` 或密码词（见 [SECRET_TOKENS]）时才认。
+     */
+    private val HICAR_TOKENS = listOf("hicar", "hi_car", "huawei", "hisilicon")
 
     /** 属性名里带这些词，值是密码（不能让密码被当成名称）。 */
     private val SECRET_TOKENS = listOf("passphrase", "password", "passwd", "pwd", "psk", "pre_shared", "preshared", "secret")
@@ -135,6 +155,15 @@ object SoftApConfigReader {
         "persist.lsec.hotspot.pwd",
         "persist.lsec.softap.ssid",
         "persist.lsec.softap.pwd",
+        // 原厂 HiCar（华为/鸿蒙）那套命名空间：这台车机上 HiCar 开着时热点名以 HiCar 开头，名和密码每次连都换。
+        "persist.huawei.hicar.hotspot.ssid",
+        "persist.huawei.hicar.hotspot.pwd",
+        "persist.huawei.hotspot.ssid",
+        "persist.huawei.hotspot.pwd",
+        "persist.hicar.hotspot.ssid",
+        "persist.hicar.hotspot.pwd",
+        "ro.hicar.hotspot.ssid",
+        "ro.hicar.hotspot.pwd",
     )
 
     /** 从系统属性里找热点名和密码。属性服务对普通应用开放，不需要权限。 */
@@ -148,7 +177,11 @@ object SoftApConfigReader {
         val secrets = LinkedHashMap<String, String>()
         for ((key, value) in dump) {
             val lower = key.lowercase()
-            if (HOTSPOT_TOKENS.none { lower.contains(it) }) continue
+            val hotspotKey = HOTSPOT_TOKENS.any { lower.contains(it) }
+            // HiCar/华为命名空间：键名还得同时带 ssid 或密码词，才算「这条是热点配置」（那套属性里蓝牙名、型号一大堆）。
+            val hicarKey = !hotspotKey && HICAR_TOKENS.any { lower.contains(it) } &&
+                (lower.contains("ssid") || SECRET_TOKENS.any { lower.contains(it) })
+            if (!hotspotKey && !hicarKey) continue
             if (SECRET_TOKENS.any { lower.contains(it) }) {
                 if (plausiblePassphrase(value)) secrets[key] = value
             } else if (NAME_TOKENS.any { lower.contains(it) } && plausibleName(value)) {
@@ -444,14 +477,19 @@ object SoftApConfigReader {
 
     // ------------------------------------------------------------ 5. 出厂默认值兜底
 
-    /** 前面几条都读不到时才用：刷机包内置的出厂默认热点（见 [DEFAULT_NETWORK_NAME] 的注释）。 */
-    private fun romBuiltIn(log: (String) -> Unit): Result? {
-        log("读不到热点配置：用刷机包内置出厂默认值兜底（车主改过热点名或密码时以车机设置为准）")
+    /**
+     * 前面几条都读不到时只留一行日志：刷机包内置的出厂默认热点长什么样（见 [DEFAULT_NETWORK_NAME] 的注释）。
+     *
+     * **不返回**这份配置：它只在车主没动过热点时才对，连过一次原厂 HiCar 之后名和密码都换过，按它连接一定失败。
+     * 日志只给名称指纹和口令指纹，车主拿车机设置里显示的「热点名称」跟指纹对一下就知道兜底值对不对，
+     * 对不上就在设置里手填。
+     */
+    private fun romBuiltIn(log: (String) -> Unit) {
         log(
-            "兜底值只是猜的：名称 ${HotspotProbe.nameFact(DEFAULT_NETWORK_NAME)}，口令长度 ${DEFAULT_PASSPHRASE.length}、" +
+            "读不到热点配置，设置页会提示车主手填。刷机包内置出厂默认值仅作比对参考（不用于连接）：" +
+                "名称 ${HotspotProbe.nameFact(DEFAULT_NETWORK_NAME)}，口令长度 ${DEFAULT_PASSPHRASE.length}、" +
                 "指纹 ${HotspotProbe.digest(DEFAULT_PASSPHRASE)}",
         )
-        return Result(DEFAULT_NETWORK_NAME, DEFAULT_PASSPHRASE, WifiBand.GHZ_2, Source.ROM_BUILT_IN)
     }
 
     // ------------------------------------------------------------ 值校验

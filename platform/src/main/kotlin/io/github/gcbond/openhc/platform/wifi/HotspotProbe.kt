@@ -178,6 +178,63 @@ object HotspotProbe {
         return "扫描核对：扫到 ${results.size} 个热点，同名的 ${same.size} 个（$brief）；$addressFact"
     }
 
+    // ------------------------------------------------------------ B 路线（车机自己开热点）
+
+    /**
+     * B 路线（不走车机自带热点，让本应用自己开一张本地热点给手机连）现在能不能走：**只读判定，不真开热点**。
+     *
+     * 为什么不直接调一次 `startLocalOnlyHotspot` 记返回码：那会真把热点开起来——单射频车机上会把车机正连着的 WiFi 顶掉，
+     * 原厂 HiCar 正占着 AP 模式时还会在系统里留一条申请记录（本应用下一次开热点得等上一笔了结），
+     * 等于用一次真实连接去换一个返回码。所以这里只报三件能静态判断的事，真要试由车主切到「车机开热点」方式点一次开始，
+     * 日志里自然会打出系统的返回码。
+     */
+    fun planBFact(context: Context): String {
+        val tags = ArrayList<String>(4)
+        tags += if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && hasLocalOnlyHotspot()) {
+            "系统有本地热点接口（安卓 8.0 起）"
+        } else {
+            "系统没有本地热点接口（安卓 8.0 以下），B 路线走不通"
+        }
+        tags += if (scanAllowed(context)) "热点权限在" else "缺定位/附近设备权限，这时申请开热点会被系统拒"
+        apOwnerFact()?.let { tags += it }
+        stationFact(context)?.let { tags += it }
+        return "B 路线（车机自己开热点）静态判定：${tags.joinToString("；")}，" +
+            "真要试就切到「车机开热点」方式点一次开始，日志里会有系统的返回码"
+    }
+
+    private fun hasLocalOnlyHotspot(): Boolean = try {
+        WifiManager::class.java.methods.any { it.name == "startLocalOnlyHotspot" }
+    } catch (e: Exception) {
+        false
+    }
+
+    /**
+     * 网卡上已经有形如 x.x.x.1 的地址：车机自己多半正开着热点（AP 模式被占，再开一个会回 ERROR_INCOMPATIBLE_MODE）。
+     * 只读 [InterfaceAddresses]，不改任何网络状态。
+     */
+    private fun apOwnerFact(): String? = try {
+        val gateway = InterfaceAddresses.ipv4Snapshot()
+            .flatMap { (iface, ips) -> ips.map { iface to it } }
+            .firstOrNull { it.second.endsWith(".1") && (it.first.startsWith("wlan") || it.first.startsWith("ap")) }
+        if (gateway == null) {
+            "网卡上没有热点网关地址，AP 模式大概空着"
+        } else {
+            "网卡 ${gateway.first} 上已有地址 ${gateway.second}，车机自己多半正开着热点（这时再开一个会被系统拒）"
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    /** 车机自己连不连着 WiFi：单射频车机开热点时会把这条连接断掉。 */
+    @Suppress("DEPRECATION")
+    private fun stationFact(context: Context): String? = try {
+        val manager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        val info = manager?.connectionInfo
+        if (info != null && info.networkId != -1) "车机自己连着 WiFi（单射频车机开热点时会断）" else null
+    } catch (e: Exception) {
+        null
+    }
+
     private fun bssidOf(result: ScanResult): String = (result.BSSID ?: "").lowercase()
 
     private fun describe(e: Throwable): String = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName

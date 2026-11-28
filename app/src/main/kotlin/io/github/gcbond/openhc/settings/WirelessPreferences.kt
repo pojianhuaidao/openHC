@@ -71,16 +71,19 @@ class WirelessPreferences(context: Context) {
      *
      * 设置里填了名称和密码就用填的；没填就直接读车机系统里保存的热点配置（[CarHotspotAutoReader]，只读不改车机设置），
      * 车主不用手填。第一次还没读到时后台读一次，这次连接按没填处理，再点一次开始就生效。
+     *
+     * 读到的结果**必须是真从车机系统里读的**（读取结果的 confident）：只读到刷机包内置出厂默认值时
+     * 按「没读到」处理，返回 null 让连接前的提示引导车主去设置页手填。拿猜的名和密码去连，手机连的是一张
+     * 不存在的网络，只会白等一轮。
      */
     fun carHotspotSettings(): CarHotspotSettings? {
         if (!carHotspot) return null
         manualCarHotspotSettings()?.let { return it }
         val auto = CarHotspotAutoReader.cached()
-        if (auto == null) {
+        if (auto == null || !auto.confident || auto.networkName.isEmpty()) {
             CarHotspotAutoReader.warmUp(appContext)
             return null
         }
-        if (auto.networkName.isEmpty()) return null
         return CarHotspotSettings(auto.networkName, auto.passphrase, auto.band ?: defaultHotspotBand())
     }
 
