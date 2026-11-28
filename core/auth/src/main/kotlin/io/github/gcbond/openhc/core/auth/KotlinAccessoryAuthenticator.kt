@@ -39,6 +39,7 @@ import io.github.gcbond.openhc.core.auth.hichain.parseJsonObject
 import io.github.gcbond.openhc.core.auth.hichain.strictInt
 import io.github.gcbond.openhc.core.common.MalformedMessageException
 import kotlinx.serialization.json.JsonObject
+import java.io.IOException
 import java.security.SecureRandom
 
 /**
@@ -104,7 +105,14 @@ class KotlinAccessoryAuthenticator(
             finish()
             // 免码回连被手机拒了：手机那边的配对状态和本机的对不上（常见于一次配对认证成功、但会话没跑完，手机没存下密钥）。
             // 删掉本机这台的配对记录，它下次再来就按「没有记录」处理，重新走 PIN 配对，不至于每次都卡在这儿。
-            if (pin == null && peerTrusted) trustStore.removePeer(serviceId, peerId)
+            if (pin == null && peerTrusted) {
+                // 删不删得掉都不改本次的错误上报：写盘失败就下次照旧被拒，不影响本轮。
+                try {
+                    trustStore.removePeer(serviceId, peerId)
+                } catch (e: IOException) {
+                    // 忽略：只是清不掉记录，下次还会再试。
+                }
+            }
             return listOf(AccessoryAction.Failed(AuthFailure.Peer(errorCode)))
         }
         return receive(root)

@@ -44,6 +44,15 @@ internal class FileTrustStore private constructor(
         memory = next
     }
 
+    @Synchronized
+    override fun removePeer(serviceId: ServiceId, authId: ByteArray): Boolean {
+        val next = InMemoryTrustStore(memory.snapshot())
+        if (!next.removePeer(serviceId, authId)) return false
+        PrivateFiles.writeAtomically(file, TrustStoreCodec.encode(next.snapshot()))
+        memory = next
+        return true
+    }
+
     override fun toString() = "FileTrustStore($file)"
 
     companion object {

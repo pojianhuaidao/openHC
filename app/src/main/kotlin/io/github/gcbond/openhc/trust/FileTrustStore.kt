@@ -50,6 +50,16 @@ class FileTrustStore private constructor(
         memory = next
     }
 
+    @Synchronized
+    override fun removePeer(serviceId: ServiceId, authId: ByteArray): Boolean {
+        // 先在副本上删，写盘成功后换内存：写不进去时内存与文件都保持原样。
+        val next = InMemoryTrustStore(memory.snapshot())
+        if (!next.removePeer(serviceId, authId)) return false
+        writeAtomically(file, TrustStoreCodec.encode(next.snapshot()))
+        memory = next
+        return true
+    }
+
     override fun toString() = "FileTrustStore(${file.name}, ${peerCount} 台手机)"
 
     companion object {

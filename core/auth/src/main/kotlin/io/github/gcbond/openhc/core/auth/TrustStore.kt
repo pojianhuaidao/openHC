@@ -116,6 +116,15 @@ interface TrustStore {
      */
     @Throws(IOException::class)
     fun commitPairing(identity: LocalIdentity, peer: TrustedPeer)
+
+    /**
+     * 删掉某台对端的配对记录，返回是否真的删掉了。
+     *
+     * 只在对端明确拒绝免码回连时用：本机有记录、手机那边没有（常见于一次配对认证过了但会话没跑完），
+     * 留着这条记录会让每次回连都卡在同一个错误上，删掉后对方再来就按「没记录」走 PIN 配对。
+     * 默认实现不删（内存实现与落盘实现各自覆盖）。
+     */
+    fun removePeer(serviceId: ServiceId, authId: ByteArray): Boolean = false
 }
 
 /** 存储内容的快照，用于持久化（见 [TrustStoreCodec]）。 */
@@ -168,7 +177,8 @@ class InMemoryTrustStore(initial: TrustStoreSnapshot = TrustStoreSnapshot.EMPTY)
 
     /** 删除一台手机的信任记录（例如用户在车机上「忘记此设备」）。 */
     @Synchronized
-    fun removePeer(serviceId: ServiceId, authId: ByteArray): Boolean = peers.removeAll { it.matches(serviceId, authId) }
+    override fun removePeer(serviceId: ServiceId, authId: ByteArray): Boolean =
+        peers.removeAll { it.matches(serviceId, authId) }
 
     @Synchronized
     fun snapshot(): TrustStoreSnapshot = TrustStoreSnapshot(identities, peers)
