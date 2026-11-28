@@ -72,6 +72,10 @@ class EthernetEndpoint(carAddress: ByteArray, carMac: ByteArray = DEFAULT_CAR_MA
     @Volatile
     private var phoneIp: ByteArray? = null
 
+    /** 最近几帧被丢掉的概要，只在收方向写、诊断线程读。 */
+    private val dropSamples = ArrayList<String>()
+    private val dropSamplesLock = Any()
+
     init {
         require(carAddress.size == Ipv4.ADDRESS_LENGTH) { "车机地址必须是 4 字节 IPv4 地址" }
         require(carMac.size == Ethernet.MAC_LENGTH && Ethernet.isUnicast(carMac)) { "车机 MAC 必须是 6 字节单播地址" }
@@ -85,13 +89,63 @@ class EthernetEndpoint(carAddress: ByteArray, carMac: ByteArray = DEFAULT_CAR_MA
 
     /** 处理手机发来的一个以太网帧 `frame[offset, offset + length)`。 */
     fun handleFromPhone(frame: ByteArray, offset: Int, length: Int, output: Output): Inbound {
-        if (length < Ethernet.HEADER_LENGTH) return Inbound.MALFORMED
-        return when (Ethernet.etherType(frame, offset)) {
+        if (length < Ethernet.HEADER_LENGTH) {
+            sampleDrop("len=$length（不足以太网头）")
+            return Inbound.MALFORMED
+        }
+        return when (val type = Ethernet.etherType(frame, offset)) {
             Ethernet.TYPE_ARP -> handleArp(frame, offset, length, output)
             Ethernet.TYPE_IPV4 -> handleIpv4(frame, offset, length, output)
-            else -> Inbound.UNSUPPORTED_TYPE
+            else -> {
+                sampleDrop(describeUnsupported(frame, offset, length, type))
+                Inbound.UNSUPPORTED_TYPE
+            }
         }
     }
+
+    /** 最近几帧被丢掉的概要（旧的在前面），供诊断日志区分手机发来的到底是什么。 */
+    fun recentDropSamples(): List<String> = synchronized(dropSamplesLock) { dropSamples.toList() }
+
+    /** 只记概要，不改转发行为；丢帧时才调用，开销可忽略。 */
+    private fun sampleDrop(summary: String) {
+        synchronized(dropSamplesLock) {
+            if (dropSamples.size == MAX_DROP_SAMPLES) dropSamples.removeAt(0)
+            dropSamples.add(summary)
+        }
+    }
+
+    /** 非 ARP/IPv4 的帧：报类型，是 IPv6 再报下一层协议与地址（多半是 ICMPv6 邻居发现、组播侦听）。 */
+    private fun describeUnsupported(frame: ByteArray, offset: Int, length: Int, type: Int): String {
+        val head = "etherType=0x${type.toString(16)} len=$length"
+        if (type != Ethernet.TYPE_IPV6) return head
+        val ip = offset + Ethernet.HEADER_LENGTH
+        if (length < Ethernet.HEADER_LENGTH + IPV6_MIN_HEADER_LENGTH) return "$head IPv6 头不全"
+        val next = frame[ip + IPV6_NEXT_HEADER_OFFSET].toInt() and 0xFF
+        val label = if (next == IPV6_NEXT_HEADER_ICMPV6) "ICMPv6" else "next=$next"
+        return "$head $label ${formatIpv6(frame, ip + IPV6_SOURCE_OFFSET)}→${formatIpv6(frame, ip + IPV6_DESTINATION_OFFSET)}"
+    }
+
+    /** 没交给车机的 IPv4 包：报源/目的和上层协议，DHCP 单独点名（手机拿不到地址时会先发广播找）。 */
+    private fun describeIpv4(frame: ByteArray, ip: Int, total: Int): String {
+        val protocol = Ipv4.protocol(frame, ip)
+        val addresses = "${Ipv4.format(frame, Ipv4.sourceAt(ip))}→${Ipv4.format(frame, Ipv4.destinationAt(ip))}"
+        val upper = when {
+            protocol == Ipv4.PROTOCOL_UDP && total >= Ipv4.MIN_HEADER_LENGTH + UDP_HEADER_LENGTH -> {
+                val udp = ip + Ipv4.headerLength(frame, ip)
+                val source = frame.u16be(udp)
+                val destination = frame.u16be(udp + 2)
+                if (source == DHCP_SERVER_PORT || destination == DHCP_CLIENT_PORT) "UDP $source→$destination（DHCP）"
+                else "UDP $source→$destination"
+            }
+            protocol == Ipv4.PROTOCOL_ICMP -> "ICMP"
+            protocol == IPV4_PROTOCOL_IGMP -> "IGMP（组播加入）"
+            else -> "协议=$protocol"
+        }
+        return "$addresses $upper"
+    }
+
+    private fun formatIpv6(bytes: ByteArray, offset: Int): String =
+        (0 until 8).joinToString(":") { Integer.toHexString(bytes.u16be(offset + it * 2)) }
 
     /**
      * TUN 读出的 IPv4 包放在 `buffer[packetOffset, packetOffset + packetLength)`，且 `packetOffset ≥ 14`：
@@ -123,7 +177,10 @@ class EthernetEndpoint(carAddress: ByteArray, carMac: ByteArray = DEFAULT_CAR_MA
         }
         if (arp.operation != Arp.OP_REQUEST || arp.isProbe || arp.isAnnouncement) return Inbound.ARP_IGNORED
         if (!Ethernet.isUnicast(arp.senderMac)) return Inbound.MALFORMED
-        if (!arp.targetIp.contentEquals(carAddress)) return Inbound.ARP_FOR_OTHER_ADDRESS
+        if (!arp.targetIp.contentEquals(carAddress)) {
+            sampleDrop("ARP 找 ${Ipv4.format(arp.targetIp)}")
+            return Inbound.ARP_FOR_OTHER_ADDRESS
+        }
         learnPhone(arp.senderMac, 0, arp.senderIp, 0)
         val n = Arp.writeReply(arp, carMac, arpReply, 0)
         output.sendToPhone(arpReply, 0, n)
@@ -135,9 +192,13 @@ class EthernetEndpoint(carAddress: ByteArray, carMac: ByteArray = DEFAULT_CAR_MA
         val total = try {
             Ipv4.checkedTotalLength(frame, ip, length - Ethernet.HEADER_LENGTH)
         } catch (e: MalformedMessageException) {
+            sampleDrop("IPv4 头不对 len=$length")
             return Inbound.MALFORMED
         }
-        if (!regionEquals(frame, Ipv4.destinationAt(ip), carAddress, 0, Ipv4.ADDRESS_LENGTH)) return Inbound.NOT_FOR_US
+        if (!regionEquals(frame, Ipv4.destinationAt(ip), carAddress, 0, Ipv4.ADDRESS_LENGTH)) {
+            sampleDrop(describeIpv4(frame, ip, total))
+            return Inbound.NOT_FOR_US
+        }
         if (Ethernet.isUnicast(frame, offset + Ethernet.MAC_LENGTH)) {
             learnPhone(frame, offset + Ethernet.MAC_LENGTH, frame, Ipv4.sourceAt(ip))
         }
@@ -158,6 +219,18 @@ class EthernetEndpoint(carAddress: ByteArray, carMac: ByteArray = DEFAULT_CAR_MA
     }
 
     companion object {
+        /** 诊断采样保留几帧。 */
+        private const val MAX_DROP_SAMPLES = 3
+        private const val IPV6_MIN_HEADER_LENGTH = 40
+        private const val IPV6_NEXT_HEADER_OFFSET = 6
+        private const val IPV6_SOURCE_OFFSET = 8
+        private const val IPV6_DESTINATION_OFFSET = 24
+        private const val IPV6_NEXT_HEADER_ICMPV6 = 58
+        private const val IPV4_PROTOCOL_IGMP = 2
+        private const val UDP_HEADER_LENGTH = 8
+        private const val DHCP_SERVER_PORT = 67
+        private const val DHCP_CLIENT_PORT = 68
+
         /**
          * 车机这一端默认用的 MAC：本地管理（第一字节 bit1=1）的单播地址，不会与厂商分配的真实网卡地址重复。
          * 手机每次连接都会用 ARP 重新学，所以固定一个值即可。

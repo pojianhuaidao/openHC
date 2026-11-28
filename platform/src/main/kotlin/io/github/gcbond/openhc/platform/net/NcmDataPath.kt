@@ -115,6 +115,14 @@ class NcmDataPath(
         val packetsToPhone: Long,
         val bytesToPhone: Long,
         val droppedFromPhone: Long,
+        /** `droppedFromPhone` 里「收下了但不是发给车机的」那部分。 */
+        val notForUs: Long,
+        /** `droppedFromPhone` 里「既不是 ARP 也不是 IPv4」的那部分（例如 IPv6 组播）。 */
+        val unsupportedType: Long,
+        /** `droppedFromPhone` 里格式不对的那部分。 */
+        val malformedFrame: Long,
+        /** 最近几帧丢掉的是什么（旧的在前面），用来区分是 ICMPv6、DHCP 还是手机在找别的地址。 */
+        val dropSamples: String,
         val droppedToPhone: Long,
         val usbReceiveErrors: Long,
         val usbSendFailures: Long,
@@ -135,6 +143,9 @@ class NcmDataPath(
     private val packetsToPhone = AtomicLong()
     private val bytesToPhone = AtomicLong()
     private val droppedFromPhone = AtomicLong()
+    private val notForUs = AtomicLong()
+    private val unsupportedType = AtomicLong()
+    private val malformedFrame = AtomicLong()
     private val droppedToPhone = AtomicLong()
     private val usbReceiveErrors = AtomicLong()
     private val usbSendFailures = AtomicLong()
@@ -195,6 +206,10 @@ class NcmDataPath(
         packetsToPhone = packetsToPhone.get(),
         bytesToPhone = bytesToPhone.get(),
         droppedFromPhone = droppedFromPhone.get(),
+        notForUs = notForUs.get(),
+        unsupportedType = unsupportedType.get(),
+        malformedFrame = malformedFrame.get(),
+        dropSamples = endpoint.recentDropSamples().joinToString("；"),
         droppedToPhone = droppedToPhone.get(),
         usbReceiveErrors = usbReceiveErrors.get(),
         usbSendFailures = usbSendFailures.get(),
@@ -277,10 +292,18 @@ class NcmDataPath(
                 }
             }
             EthernetEndpoint.Inbound.DELIVERED, EthernetEndpoint.Inbound.ARP_IGNORED -> Unit
-            EthernetEndpoint.Inbound.NOT_FOR_US,
-            EthernetEndpoint.Inbound.UNSUPPORTED_TYPE,
-            EthernetEndpoint.Inbound.MALFORMED,
-            -> droppedFromPhone.incrementAndGet()
+            EthernetEndpoint.Inbound.NOT_FOR_US -> {
+                notForUs.incrementAndGet()
+                droppedFromPhone.incrementAndGet()
+            }
+            EthernetEndpoint.Inbound.UNSUPPORTED_TYPE -> {
+                unsupportedType.incrementAndGet()
+                droppedFromPhone.incrementAndGet()
+            }
+            EthernetEndpoint.Inbound.MALFORMED -> {
+                malformedFrame.incrementAndGet()
+                droppedFromPhone.incrementAndGet()
+            }
         }
     }
 
