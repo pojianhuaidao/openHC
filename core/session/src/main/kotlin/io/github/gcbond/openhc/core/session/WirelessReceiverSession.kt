@@ -656,6 +656,15 @@ class WirelessReceiverSession internal constructor(
                     // 没通过认证的连接都不该付这个代价；手机约 1 秒后才发协商请求，到时还没开好就等开好再回。
                     if (network == null) startNetwork(nowMillis, out)
                 }
+                // 无线首次配对：手机先按免码回连探了一次，等它在这条连接上改走输码；窗口内没等到就按未信任结束。
+                is HiCarAuthAction.AwaitPinPairing -> {
+                    authDeadline = nowMillis + a.millis
+                    diag(
+                        SessionLayer.AUTH,
+                        "本机没有这台手机的配对记录：等 ${a.millis / 1000} 秒，看它会不会在同一条连接上改走输码",
+                        out,
+                    )
+                }
                 is HiCarAuthAction.Failed -> finish(WirelessEndReason.AuthFailed(a.failure), nowMillis, out)
                 is HiCarAuthAction.Note -> diag(SessionLayer.AUTH, a.text, out)
             }

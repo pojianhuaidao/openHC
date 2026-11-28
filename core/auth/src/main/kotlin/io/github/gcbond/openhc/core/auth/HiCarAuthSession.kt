@@ -135,9 +135,20 @@ class HiCarAuthSession(
         val auth = authenticators.create(AccessoryAuthConfig(config.service, config.selfAuthId, deviceId, pin))
         val note = HiCarAuthAction.Note("手机握手：$flags；本机有这台手机的配对记录=${auth.peerTrusted}")
         if (!hasPin && !auth.peerTrusted) {
-            // 手机要求免码回连，但本机没有它的信任记录：不回应答，由上层断开。
-            isFinished = true
-            return listOfNotNull(repeat, note, HiCarAuthAction.Failed(AuthFailure.NotTrusted))
+            // 手机要求免码回连，但本机没有它的信任记录。
+            // 无线首次配对时手机常常先按免码回连探一次，用户输完连接码后会在同一条连接上重发
+            // 带 has_pin 的握手（见类注释），所以这里不当场判死，留出输码的时间；
+            // 有线没有这个场景，仍按未信任直接失败。
+            if (config.usbConnection) {
+                isFinished = true
+                return listOfNotNull(repeat, note, HiCarAuthAction.Failed(AuthFailure.NotTrusted))
+            }
+            return listOfNotNull(
+                repeat,
+                note,
+                HiCarAuthAction.Note("本机没有这台手机的配对记录：不回失败，等它在同一条连接上改走输码"),
+                HiCarAuthAction.AwaitPinPairing(PIN_RETRY_MILLIS),
+            )
         }
         authenticator = auth
         val authMode = if (hasPin) AuthMode.PIN_PAIRING else AuthMode.TRUSTED_RECONNECT
@@ -217,6 +228,9 @@ class HiCarAuthSession(
 
         /** 一条认证连接上最多接受的设备握手次数（含重发）。 */
         const val MAX_HANDSHAKES = 3
+
+        /** 无线首次配对时，等手机从免码回连改走输码的时长（用户要在这个时间里把连接码输进手机）。 */
+        const val PIN_RETRY_MILLIS = 60_000L
     }
 }
 
@@ -290,6 +304,15 @@ sealed class HiCarAuthAction {
         val phoneVersion: String? = null,
     ) : HiCarAuthAction() {
         override fun toString(): String = "Succeeded(mode=$mode, sessionKey=${sessionKey.size} 字节)"
+    }
+
+    /**
+     * 无线首次配对时手机先按免码回连发了一次握手，本机没有它的配对记录：先不判失败，
+     * 等它在这条连接上改走输码（见类注释里的重发握手）。[millis] 是给上层的等待上限，
+     * 等不到就由上层按 [AuthFailure.NotTrusted] 收尾。
+     */
+    class AwaitPinPairing(val millis: Long) : HiCarAuthAction() {
+        override fun toString(): String = "AwaitPinPairing(${millis}ms)"
     }
 
     class Failed(val failure: AuthFailure) : HiCarAuthAction() {

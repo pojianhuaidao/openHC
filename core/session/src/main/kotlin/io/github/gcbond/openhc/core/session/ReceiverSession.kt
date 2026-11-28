@@ -1,5 +1,6 @@
 package io.github.gcbond.openhc.core.session
 
+import io.github.gcbond.openhc.core.auth.AuthFailure
 import io.github.gcbond.openhc.core.auth.HiCarAuthAction
 import io.github.gcbond.openhc.core.common.MalformedMessageException
 import io.github.gcbond.openhc.core.dmsdp.DmsdpAction
@@ -563,6 +564,8 @@ class ReceiverSession internal constructor(
                         for (request in waiting) acceptDmsdp(request, out)
                     }
                 }
+                // 只在无线会话上会出现（手机先按免码回连探一次）；有线走到这里就是状态不对，按未信任结束。
+                is HiCarAuthAction.AwaitPinPairing -> finish(EndReason.AuthFailed(AuthFailure.NotTrusted), out)
                 is HiCarAuthAction.Failed -> finish(EndReason.AuthFailed(a.failure), out)
                 is HiCarAuthAction.Note -> diag(SessionLayer.AUTH, a.text, out)
             }

@@ -83,6 +83,23 @@ class WirelessHandshakeTest {
     }
 
     @Test
+    fun firstPairWithoutPinWaitsForPinInsteadOfRefusing() {
+        val s = wirelessSession(InMemoryTrustStore(), "x")
+        // 首次配对、本机没有它的配对记录：手机先按免码回连发一次握手，不该就此判死。
+        val first = s.feed(bytes(handshake(hasPin = false, usb = false)))
+        assertEquals(emptyList<String>(), first.sentText())
+        assertTrue(first.any { it is HiCarAuthAction.AwaitPinPairing })
+        assertTrue(first.none { it is HiCarAuthAction.Failed })
+        assertFalse(s.isFinished)
+
+        // 用户把连接码输进手机以后，手机在同一条连接上重发带 has_pin 的握手：按输码配对正常应答。
+        val second = s.feed(bytes(handshake(hasPin = true, usb = false)))
+        assertEquals(AuthMode.PIN_PAIRING, assertIs<HiCarAuthAction.HandshakeAnswered>(second.last()).mode)
+        assertFalse(second.sentText().isEmpty())
+        assertFalse(s.isFinished)
+    }
+
+    @Test
     fun wiredHandshakeOnWirelessSessionIsRejected() {
         val s = wirelessSession(InMemoryTrustStore(), "x")
         val actions = s.feed(bytes(handshake(hasPin = true, usb = true)))
