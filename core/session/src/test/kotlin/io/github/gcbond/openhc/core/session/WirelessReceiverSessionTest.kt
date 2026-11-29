@@ -645,14 +645,16 @@ class WirelessReceiverSessionTest {
         val d = Driver()
         d.toWifiListening()
         d.listening(SessionChannel.CONTROL, 40100)
-        assertEquals(21_000L, d.session.nextTickAtMillis)
-        assertEquals(emptyList(), d.tick(20_999))
+        // 车主还得手输热点密码再连，45 秒才算超时（1000 ms 收尾余量 + phoneJoinMillis）。
+        val joinDeadline = 1_000L + 45_000L
+        assertEquals(joinDeadline, d.session.nextTickAtMillis)
+        assertEquals(emptyList(), d.tick(joinDeadline - 1))
         assertEquals(
             listOf(
                 "close CONTROL", "close CONTROL.listener", "rfcomm-close BLUETOOTH_AUTH", "rfcomm-close BLUETOOTH_CONTROL",
                 "wifi-stop", "event Ended(手机加入 WiFi失败（手机没在时限内连上车机 WiFi 上的端口）)",
             ),
-            d.tick(21_000),
+            d.tick(joinDeadline),
         )
         // 手机按时连上就不再计时（只剩内嵌编排器的握手计时）。
         val ok = Driver()
