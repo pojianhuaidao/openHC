@@ -58,7 +58,7 @@ object HotspotProbe {
         val bssidFact = when (bssidSource) {
             HotspotMacSource.REPORTED -> "系统报的"
             HotspotMacSource.MANUAL -> "设置页手填的"
-            HotspotMacSource.CONFIGURED, HotspotMacSource.INTERFACE, HotspotMacSource.LINK_LOCAL -> "按网卡地址算的"
+            HotspotMacSource.CONFIG, HotspotMacSource.INTERFACE, HotspotMacSource.LINK_LOCAL -> "按网卡地址算的"
             HotspotMacSource.PLACEHOLDER -> "占位值，手机找不到这个热点"
         }
         val frequency = when (frequencySource) {

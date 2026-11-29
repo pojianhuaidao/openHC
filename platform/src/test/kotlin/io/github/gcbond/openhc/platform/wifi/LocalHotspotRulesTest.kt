@@ -470,6 +470,6 @@ class LocalHotspotRulesTest {
         assertNull(LocalHotspotRules.frequencyOfManualChannel(0))
         assertNull(LocalHotspotRules.frequencyOfManualChannel(200))
         assertEquals(true, HotspotFrequencySource.MANUAL.verified)
-        assertEquals(true, HotspotMacSource.MANUAL in HotspotMacSource.values())
+        assertEquals("设置页手填的 BSSID", HotspotMacSource.MANUAL.label)
     }
 }
