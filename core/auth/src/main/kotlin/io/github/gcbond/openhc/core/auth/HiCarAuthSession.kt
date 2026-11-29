@@ -53,6 +53,12 @@ class HiCarAuthSession(
     /** 这条连接上收到的设备握手次数（含重发）。 */
     private var handshakes = 0
 
+    /**
+     * 上次握手是「手机要求免码回连、本机没有它的配对记录」：应答帧已经回过，等它改走输码。
+     * 为真时认证库没建，手机接着发认证数据按未信任结束（见 [onHiChain]）。
+     */
+    private var untrustedReconnect = false
+
     /** 配置没给连接码时第一次生成的连接码：重发握手时沿用，免得屏幕上显示的码变了。 */
     private var generatedPin: String? = null
 
@@ -124,6 +130,7 @@ class HiCarAuthSession(
         }
         authenticator = null
         mode = null
+        untrustedReconnect = false
         val phone = PhoneHandshake(deviceId, hasPin, usbConnection, version, body)
         handshake = phone
         if (usbConnection != config.usbConnection) {
@@ -143,32 +150,61 @@ class HiCarAuthSession(
                 isFinished = true
                 return listOfNotNull(repeat, note, HiCarAuthAction.Failed(AuthFailure.NotTrusted))
             }
+            // 无线时不能静默：手机收不到握手应答会在几秒内自己关掉控制通道（2026-11-29 日志：三次连接
+            // 都是首包 has_pin=false、本机无配对记录、车机一个字节没回，约 5 秒后手机断开）。
+            // 所以先把握手应答帧回出去，让手机推进；认证库仍不建（本机没有它的配对记录），
+            // 手机若接着按免码回连发认证数据，按未信任结束，界面据此提示删旧记录重扫码。
+            untrustedReconnect = true
             return listOfNotNull(
                 repeat,
                 note,
-                HiCarAuthAction.Note("本机没有这台手机的配对记录：不回失败，等它在同一条连接上改走输码"),
-                HiCarAuthAction.AwaitPinPairing(PIN_RETRY_MILLIS),
+                HiCarAuthAction.Note("本机没有这台手机的配对记录：先回握手应答帧，再等它在同一条连接上改走输码"),
+                HiCarAuthAction.Send(handshakeResponse(phone, pin)),
+                HiCarAuthAction.AwaitPinPairing(PIN_RETRY_MILLIS, untrustedReconnect = true),
             )
         }
         authenticator = auth
         val authMode = if (hasPin) AuthMode.PIN_PAIRING else AuthMode.TRUSTED_RECONNECT
         mode = authMode
-        val info = CompactJson.writeStringMap(deviceInfo(phone))
-        val response = StringBuilder(envelopeHead(OPER_HANDSHAKE, info))
-            .append(",\"usb_connection\":").append(config.usbConnection)
-        // 无线时手机已经从二维码或用户输入拿到连接码，车机不下发。
-        if (pin != null && config.usbConnection) response.append(",\"pin_code\":").append(CompactJson.quote(pin))
-        response.append('}')
         return listOfNotNull(
             repeat,
             note,
-            HiCarAuthAction.Send(response.toString().toByteArray(Charsets.UTF_8)),
+            HiCarAuthAction.Send(handshakeResponse(phone, pin)),
             HiCarAuthAction.HandshakeAnswered(deviceId, authMode, pin),
         )
     }
 
+    /**
+     * 设备握手应答：车机信息 + `usb_connection`；有线首次配对再加 `pin_code`（无线时手机已经从二维码
+     * 或用户输入拿到连接码，车机不下发）。
+     *
+     * 本机没有这台手机的配对记录、又收到免码回连握手时也发这一帧（不带 `pin_code`），
+     * 让手机不至于停在「车机没应答」上超时断开。
+     */
+    private fun handshakeResponse(handshake: PhoneHandshake, pin: String?): ByteArray {
+        val info = CompactJson.writeStringMap(deviceInfo(handshake))
+        val response = StringBuilder(envelopeHead(OPER_HANDSHAKE, info))
+            .append(",\"usb_connection\":").append(config.usbConnection)
+        if (pin != null && config.usbConnection) response.append(",\"pin_code\":").append(CompactJson.quote(pin))
+        response.append('}')
+        return response.toString().toByteArray(Charsets.UTF_8)
+    }
+
     private fun onHiChain(data: String): List<HiCarAuthAction> {
-        val auth = authenticator ?: throw MalformedMessageException("设备握手之前收到认证数据")
+        val auth = authenticator
+        if (auth == null) {
+            // 应答帧已经在「无信任的免码回连握手」后发过了，手机按旧记录继续发认证数据。
+            // 本机没有它的配对记录，认证库也没建（建了也过不了），这里按未信任明确结束，
+            // 界面据此提示「在手机上删除这台车机，再重新扫码配对」。
+            if (untrustedReconnect) {
+                isFinished = true
+                return listOf(
+                    HiCarAuthAction.Note("手机按旧记录免码回连并发来认证数据，本机没有它的配对记录：按未信任结束"),
+                    HiCarAuthAction.Failed(AuthFailure.NotTrusted),
+                )
+            }
+            throw MalformedMessageException("设备握手之前收到认证数据")
+        }
         hiChainSeen = true
         val received = messageCode(data)
         val replies = ArrayList<String>(1)
@@ -316,9 +352,12 @@ sealed class HiCarAuthAction {
      * 无线首次配对时手机先按免码回连发了一次握手，本机没有它的配对记录：先不判失败，
      * 等它在这条连接上改走输码（见类注释里的重发握手）。[millis] 是给上层的等待上限，
      * 等不到就由上层按 [AuthFailure.NotTrusted] 收尾。
+     *
+     * [untrustedReconnect] 为 true 表示应答帧已经回过（手机按旧记录免码回连、本机没有它的记录），
+     * 上层可据此把「手机随后关了通道」也归到未信任，界面提示删旧记录重扫码。
      */
-    class AwaitPinPairing(val millis: Long) : HiCarAuthAction() {
-        override fun toString(): String = "AwaitPinPairing(${millis}ms)"
+    class AwaitPinPairing(val millis: Long, val untrustedReconnect: Boolean = false) : HiCarAuthAction() {
+        override fun toString(): String = "AwaitPinPairing(${millis}ms, untrustedReconnect=$untrustedReconnect)"
     }
 
     class Failed(val failure: AuthFailure) : HiCarAuthAction() {

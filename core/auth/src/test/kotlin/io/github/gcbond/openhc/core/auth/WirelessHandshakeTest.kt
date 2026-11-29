@@ -87,8 +87,9 @@ class WirelessHandshakeTest {
         val s = wirelessSession(InMemoryTrustStore(), "x")
         // 首次配对、本机没有它的配对记录：手机先按免码回连发一次握手，不该就此判死。
         val first = s.feed(bytes(handshake(hasPin = false, usb = false)))
-        assertEquals(emptyList<String>(), first.sentText())
-        assertTrue(first.any { it is HiCarAuthAction.AwaitPinPairing })
+        // 不能静默：要立刻把握手应答帧回出去（无线不带 pin_code），否则手机收不到应答会在几秒内自己关掉控制通道。
+        assertEquals(wirelessVersionOf(env["handshakeWithoutPin"]!!.jsonPrimitive.content), first.sentText().single())
+        assertTrue(first.any { it is HiCarAuthAction.AwaitPinPairing && it.untrustedReconnect })
         assertTrue(first.none { it is HiCarAuthAction.Failed })
         assertFalse(s.isFinished)
 
@@ -97,6 +98,16 @@ class WirelessHandshakeTest {
         assertEquals(AuthMode.PIN_PAIRING, assertIs<HiCarAuthAction.HandshakeAnswered>(second.last()).mode)
         assertFalse(second.sentText().isEmpty())
         assertFalse(s.isFinished)
+    }
+
+    @Test
+    fun firstPairWithoutPinThenHiChainEndsNotTrusted() {
+        val s = wirelessSession(InMemoryTrustStore(), "x")
+        // 应答帧回过以后，手机仍按旧记录免码回连继续发认证数据：本机没有它的配对记录，按未信任结束。
+        s.feed(bytes(handshake(hasPin = false, usb = false)))
+        val actions = s.feed(bytes(phoneEnvelope(3, Vectors.phoneMessages("pair").first())))
+        assertIs<AuthFailure.NotTrusted>(actions.filterIsInstance<HiCarAuthAction.Failed>().single().failure)
+        assertTrue(s.isFinished)
     }
 
     @Test

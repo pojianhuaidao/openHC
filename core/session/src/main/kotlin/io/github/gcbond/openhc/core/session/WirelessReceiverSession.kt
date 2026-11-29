@@ -1,5 +1,6 @@
 package io.github.gcbond.openhc.core.session
 
+import io.github.gcbond.openhc.core.auth.AuthFailure
 import io.github.gcbond.openhc.core.auth.AuthMode
 import io.github.gcbond.openhc.core.auth.HiCarAuthAction
 import io.github.gcbond.openhc.core.auth.PinCodes
@@ -147,6 +148,12 @@ class WirelessReceiverSession internal constructor(
 
     /** 手机已经连上 WiFi 上的控制端口：此后蓝牙连接被关掉是正常的。 */
     private var phoneOnWifi = false
+
+    /**
+     * 本机回过握手应答帧、但本机没有这台手机的配对记录（手机按旧记录免码回连）：
+     * 这条连接再收尾时按 [AuthFailure.NotTrusted] 结束，界面才会提示删旧记录重扫码。
+     */
+    private var untrustedReconnectSeen = false
 
     private var authAcceptDeadline: Long? = null
     private var authDeadline: Long? = null
@@ -351,6 +358,9 @@ class WirelessReceiverSession internal constructor(
                         WirelessEndReason.ReconnectFailed(if (awaitingPhone) "手机上没确认（关了连接）" else "手机关了蓝牙控制通道"),
                         nowMillis, out,
                     )
+                    // 手机按旧记录免码回连、本机没有它的配对记录：应答帧已经回过，手机仍没改走输码就关了通道。
+                    // 按未信任结束，界面才会提示「在手机上删除这台车机，再重新扫码配对」。
+                    untrustedReconnectSeen -> finish(WirelessEndReason.AuthFailed(AuthFailure.NotTrusted), nowMillis, out)
                     else -> finish(WirelessEndReason.Failed(WirelessStep.BLUETOOTH, "WiFi 数据通道接上之前手机关闭了蓝牙控制通道"), nowMillis, out)
                 }
             }
@@ -659,13 +669,25 @@ class WirelessReceiverSession internal constructor(
                 // 无线首次配对：手机先按免码回连探了一次，等它在这条连接上改走输码；窗口内没等到就按未信任结束。
                 is HiCarAuthAction.AwaitPinPairing -> {
                     authDeadline = nowMillis + a.millis
+                    untrustedReconnectSeen = untrustedReconnectSeen || a.untrustedReconnect
                     diag(
                         SessionLayer.AUTH,
-                        "本机没有这台手机的配对记录：等 ${a.millis / 1000} 秒，看它会不会在同一条连接上改走输码",
+                        "本机没有这台手机的配对记录：等 ${a.millis / 1000} 秒，看它会不会在同一条连接上改走输码，" +
+                            "期间手机若断开就按未信任收尾（提示删旧记录重扫码）",
                         out,
                     )
                 }
-                is HiCarAuthAction.Failed -> finish(WirelessEndReason.AuthFailed(a.failure), nowMillis, out)
+                is HiCarAuthAction.Failed -> finish(
+                    // 手机在无信任免码回连之后只是关了认证子通道：同样按未信任收尾，
+                    // 否则界面只报「认证连接被关闭」，车主看不出要删旧记录重扫码。
+                    if (untrustedReconnectSeen && a.failure is AuthFailure.ConnectionClosed) {
+                        WirelessEndReason.AuthFailed(AuthFailure.NotTrusted)
+                    } else {
+                        WirelessEndReason.AuthFailed(a.failure)
+                    },
+                    nowMillis,
+                    out,
+                )
                 is HiCarAuthAction.Note -> diag(SessionLayer.AUTH, a.text, out)
             }
         }
