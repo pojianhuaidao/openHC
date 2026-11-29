@@ -77,7 +77,7 @@ class PrimitivesTest {
     @Test
     fun aesCtrCounterCarry() {
         val ctr = AesCtr(Synthetic.KEY)
-        val plain37 = "HiCar synthetic DMSDP vector 37 B!!!".toByteArray()
+        val plain37 = "OpenHC synthetic DMSDP vector 37 B!!!".toByteArray()
         fun seal(iv: ByteArray, plain: ByteArray): ByteArray {
             val out = ByteArray(16 + plain.size)
             System.arraycopy(iv, 0, out, 0, 16)
