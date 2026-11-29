@@ -432,4 +432,44 @@ class LocalHotspotRulesTest {
         assertEquals("0a:11:22:33:44:55" to HotspotMacSource.INTERFACE, LocalHotspotRules.pickBssid(null, mac, null, "1a:2b:3c:4d:5e:6f"))
         assertEquals(MacText.PLACEHOLDER to HotspotMacSource.PLACEHOLDER, LocalHotspotRules.pickBssid(null, null, null, MacText.PLACEHOLDER))
     }
+
+    @Test
+    fun manualBssidAcceptsOnlyRealMacText() {
+        // 实测过的本地管理地址（随机生成，第一字节最低位为 0）大小写、短横线都收，整理成冒号小写。
+        assertEquals("7e:11:22:33:44:55", LocalHotspotRules.manualBssid("7E:11:22:33:44:55"))
+        assertEquals("7e:11:22:33:44:55", LocalHotspotRules.manualBssid(" 7e-11-22-33-44-55 "))
+        // 留空、半截、多了字符、不是十六进制：一律当没填，不进连接串。
+        assertNull(LocalHotspotRules.manualBssid(null))
+        assertNull(LocalHotspotRules.manualBssid(""))
+        assertNull(LocalHotspotRules.manualBssid("7e:11:22:33:44"))
+        assertNull(LocalHotspotRules.manualBssid("7e:11:22:33:44:55:66"))
+        assertNull(LocalHotspotRules.manualBssid("7g:11:22:33:44:55"))
+    }
+
+    @Test
+    fun manualChannelKeepsOnlyWifiChannels() {
+        assertEquals(149, LocalHotspotRules.manualChannel("149"))
+        assertEquals(6, LocalHotspotRules.manualChannel(" 6 "))
+        assertEquals(14, LocalHotspotRules.manualChannel("14"))
+        assertEquals(0, LocalHotspotRules.manualChannel(null))
+        assertEquals(0, LocalHotspotRules.manualChannel(""))
+        // 不是信道号的不收：0、2.4 GHz 没有的 15、超范围、小数、文字。
+        assertEquals(0, LocalHotspotRules.manualChannel("0"))
+        assertEquals(0, LocalHotspotRules.manualChannel("15"))
+        assertEquals(0, LocalHotspotRules.manualChannel("200"))
+        assertEquals(0, LocalHotspotRules.manualChannel("149.5"))
+        assertEquals(0, LocalHotspotRules.manualChannel("自动"))
+    }
+
+    @Test
+    fun manualChannelFrequencyFollowsTheChannelNotTheSelectedBand() {
+        // 填 149 就报 5745 MHz，和设置页选的频段无关；两个频段都没有的信道号不给频率。
+        assertEquals(5745, LocalHotspotRules.frequencyOfManualChannel(149))
+        assertEquals(2437, LocalHotspotRules.frequencyOfManualChannel(6))
+        assertEquals(2484, LocalHotspotRules.frequencyOfManualChannel(14))
+        assertNull(LocalHotspotRules.frequencyOfManualChannel(0))
+        assertNull(LocalHotspotRules.frequencyOfManualChannel(200))
+        assertEquals(true, HotspotFrequencySource.MANUAL.verified)
+        assertEquals(true, HotspotMacSource.MANUAL in HotspotMacSource.values())
+    }
 }

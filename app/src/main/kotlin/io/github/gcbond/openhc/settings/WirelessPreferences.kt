@@ -3,6 +3,7 @@ package io.github.gcbond.openhc.settings
 import android.content.Context
 import androidx.core.content.edit
 import io.github.gcbond.openhc.platform.wifi.CarHotspotSettings
+import io.github.gcbond.openhc.platform.wifi.LocalHotspotRules
 import io.github.gcbond.openhc.platform.wifi.WifiBand
 
 /**
@@ -67,6 +68,22 @@ class WirelessPreferences(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_CAR_HOTSPOT_5G, value) }
 
     /**
+     * 车机自带热点的 BSSID（车主手填，原样存；不写日志）。保底用：系统回报得到真 BSSID 时以系统的为准，
+     * 系统报不出来才用它。留空表示不填。
+     */
+    var carHotspotBssid: String
+        get() = prefs.getString(KEY_CAR_HOTSPOT_BSSID, null).orEmpty()
+        set(value) = prefs.edit { putString(KEY_CAR_HOTSPOT_BSSID, value) }
+
+    /**
+     * 车机自带热点的信道（车主手填，原样存）。保底用：系统回报得到真实频率时以系统的为准。
+     * 留空表示不填。
+     */
+    var carHotspotChannel: String
+        get() = prefs.getString(KEY_CAR_HOTSPOT_CHANNEL, null).orEmpty()
+        set(value) = prefs.edit { putString(KEY_CAR_HOTSPOT_CHANNEL, value) }
+
+    /**
      * 下一次无线连接用的车机自带热点；没选这种方式、又读不到车机热点时为 null。
      *
      * 设置里填了名称和密码就用填的；没填就直接读车机系统里保存的热点配置（[CarHotspotAutoReader]，只读不改车机设置），
@@ -75,16 +92,27 @@ class WirelessPreferences(context: Context) {
      * 读到的结果**必须是真从车机系统里读的**（读取结果的 confident）：只读到刷机包内置出厂默认值时
      * 按「没读到」处理，返回 null 让连接前的提示引导车主去设置页手填。拿猜的名和密码去连，手机连的是一张
      * 不存在的网络，只会白等一轮。
+     *
+     * BSSID 和信道一起带上（车主在设置页手填的）：系统回报得到真值时连接时以系统的为准，报不出来才用手填的。
      */
     fun carHotspotSettings(): CarHotspotSettings? {
         if (!carHotspot) return null
-        manualCarHotspotSettings()?.let { return it }
+        val (manualBssid, manualChannel) = manualHotspotExtras()
+        manualCarHotspotSettings()?.let {
+            return CarHotspotSettings(it.networkName, it.passphrase, it.band, manualBssid, manualChannel)
+        }
         val auto = CarHotspotAutoReader.cached()
         if (auto == null || !auto.confident || auto.networkName.isEmpty()) {
             CarHotspotAutoReader.warmUp(appContext)
             return null
         }
-        return CarHotspotSettings(auto.networkName, auto.passphrase, auto.band ?: defaultHotspotBand())
+        return CarHotspotSettings(
+            auto.networkName,
+            auto.passphrase,
+            auto.band ?: defaultHotspotBand(),
+            manualBssid,
+            manualChannel,
+        )
     }
 
     /** 设置里手工填的车机热点；名称或密码没填都算没填（手填的按有密码的热点处理）。 */
@@ -94,6 +122,13 @@ class WirelessPreferences(context: Context) {
         if (name.isEmpty() || password.isEmpty()) return null
         return CarHotspotSettings(name, password, defaultHotspotBand())
     }
+
+    /**
+     * 设置页手填的热点 BSSID 和信道：格式合法才算填了（[LocalHotspotRules.manualBssid]、
+     * [LocalHotspotRules.manualChannel]）；填错的不进连接串，只当没填。
+     */
+    private fun manualHotspotExtras(): Pair<String?, Int> =
+        LocalHotspotRules.manualBssid(carHotspotBssid) to LocalHotspotRules.manualChannel(carHotspotChannel)
 
     private fun defaultHotspotBand(): WifiBand = if (carHotspotFiveGhz) WifiBand.GHZ_5 else WifiBand.GHZ_2
 
@@ -159,6 +194,8 @@ class WirelessPreferences(context: Context) {
         private const val KEY_CAR_HOTSPOT_NAME = "car_hotspot_name"
         private const val KEY_CAR_HOTSPOT_PASSWORD = "car_hotspot_password"
         private const val KEY_CAR_HOTSPOT_5G = "car_hotspot_5g"
+        private const val KEY_CAR_HOTSPOT_BSSID = "car_hotspot_bssid"
+        private const val KEY_CAR_HOTSPOT_CHANNEL = "car_hotspot_channel"
         private const val KEY_CONNECT_ON_BLUETOOTH = "connect_on_bluetooth"
         private const val KEY_AUTO_RECONNECT = "auto_reconnect"
         private const val KEY_KNOWN_PHONES = "known_phones"

@@ -24,6 +24,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.gcbond.openhc.OpenHcApp
 import io.github.gcbond.openhc.R
+import io.github.gcbond.openhc.platform.wifi.LocalHotspotRules
 import io.github.gcbond.openhc.settings.CarHotspotAutoReader
 import io.github.gcbond.openhc.settings.WirelessPreferences
 import kotlinx.coroutines.delay
@@ -53,6 +54,10 @@ internal class WirelessSettingsState(context: Context) {
         private set
     var carHotspotFiveGhz by mutableStateOf(prefs.carHotspotFiveGhz)
         private set
+    var carHotspotBssid by mutableStateOf(prefs.carHotspotBssid)
+        private set
+    var carHotspotChannel by mutableStateOf(prefs.carHotspotChannel)
+        private set
 
     fun changeWiredOnly(value: Boolean) {
         wiredOnly = value
@@ -81,6 +86,16 @@ internal class WirelessSettingsState(context: Context) {
     fun changeCarHotspotFiveGhz(value: Boolean) {
         carHotspotFiveGhz = value
         prefs.carHotspotFiveGhz = value
+    }
+
+    fun changeCarHotspotBssid(value: String) {
+        carHotspotBssid = value
+        prefs.carHotspotBssid = value
+    }
+
+    fun changeCarHotspotChannel(value: String) {
+        carHotspotChannel = value
+        prefs.carHotspotChannel = value
     }
 
     fun changeConnectOnBluetooth(value: Boolean) {
@@ -186,6 +201,9 @@ private fun CarHotspotFields(state: WirelessSettingsState) {
             delay(150)
         }
     }
+    // 手填的 BSSID / 信道是保底值：填错了不进连接串（见 LocalHotspotRules.manualBssid / manualChannel），这里先说一声。
+    val bssidInvalid = state.carHotspotBssid.isNotBlank() && LocalHotspotRules.manualBssid(state.carHotspotBssid) == null
+    val channelInvalid = state.carHotspotChannel.isNotBlank() && LocalHotspotRules.manualChannel(state.carHotspotChannel) == 0
     GroupRow(spacing = 8.dp) {
         val name: @Composable (Modifier) -> Unit = { modifier ->
             OutlinedTextField(
@@ -207,16 +225,45 @@ private fun CarHotspotFields(state: WirelessSettingsState) {
                 modifier = modifier,
             )
         }
+        val bssid: @Composable (Modifier) -> Unit = { modifier ->
+            OutlinedTextField(
+                value = state.carHotspotBssid,
+                onValueChange = { state.changeCarHotspotBssid(it) },
+                label = { Text(stringResource(R.string.settings_car_hotspot_bssid)) },
+                singleLine = true,
+                isError = bssidInvalid,
+                modifier = modifier,
+            )
+        }
+        val channel: @Composable (Modifier) -> Unit = { modifier ->
+            OutlinedTextField(
+                value = state.carHotspotChannel,
+                onValueChange = { state.changeCarHotspotChannel(it) },
+                label = { Text(stringResource(R.string.settings_car_hotspot_channel)) },
+                singleLine = true,
+                isError = channelInvalid,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = modifier,
+            )
+        }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             if (maxWidth >= FIELDS_ACROSS_MIN) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    name(Modifier.weight(1f))
-                    password(Modifier.weight(1f))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        name(Modifier.weight(1f))
+                        password(Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        bssid(Modifier.weight(1f))
+                        channel(Modifier.weight(1f))
+                    }
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     name(Modifier.fillMaxWidth())
                     password(Modifier.fillMaxWidth())
+                    bssid(Modifier.fillMaxWidth())
+                    channel(Modifier.fillMaxWidth())
                 }
             }
         }
@@ -224,6 +271,9 @@ private fun CarHotspotFields(state: WirelessSettingsState) {
             RowNote(stringResource(R.string.settings_car_hotspot_missing))
             detected?.let { RowNote(stringResource(R.string.settings_car_hotspot_detected, it), warn = false) }
         }
+        if (bssidInvalid) RowNote(stringResource(R.string.settings_car_hotspot_bssid_invalid))
+        if (channelInvalid) RowNote(stringResource(R.string.settings_car_hotspot_channel_invalid))
+        RowNote(stringResource(R.string.settings_car_hotspot_fallback_hint), warn = false)
     }
     ChoiceRow(
         title = stringResource(R.string.settings_car_hotspot_band),

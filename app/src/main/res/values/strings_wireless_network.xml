@@ -14,6 +14,11 @@
     <string name="settings_wireless_mode_car_note">名称和密码留空时自动从车机系统里读，一般不用填。热点要开着，或者打开下面的「自动打开车机热点」。</string>
     <string name="settings_car_hotspot_name">车机热点名（留空自动读取）</string>
     <string name="settings_car_hotspot_password">车机热点密码（留空自动读取）</string>
+    <string name="settings_car_hotspot_bssid">热点 BSSID（可留空）</string>
+    <string name="settings_car_hotspot_channel">信道（可留空）</string>
+    <string name="settings_car_hotspot_bssid_invalid">BSSID 要写成六段 MAC 的样子，例如 7e:11:22:33:44:55。现在这串不合格式，连接时不用它。</string>
+    <string name="settings_car_hotspot_channel_invalid">信道要填 1–14 或 32–177 之间的整数（常用 36–165）。现在这串不合格式，连接时不用它。</string>
+    <string name="settings_car_hotspot_fallback_hint">BSSID 和信道一般留空：OpenHC 会先问车机系统要真实值，要到就用系统的。只有系统报不出来（日志里写「该字段无系统真值」）时才用这里手填的兜底；手填值优先于按网卡地址算出来的值，但仍排在系统真值之后。车机「设置 → 网络/WiFi → 热点」里能看到当前热点信息；也可以让连着这个热点的电脑执行 netsh wlan show interfaces 查看（BSSID 那行、信道那行）。填错了手机找不到这个热点，连不上就把这里清空。车机恢复出厂后 BSSID 会变，变了要重新填。</string>
     <string name="settings_car_hotspot_band">车机热点频段</string>
     <string name="settings_car_hotspot_band_hint">自动读取时按车机热点的实际频段走，这里只在读不到时用：不知道就先选 5 GHz，连不上再换 2.4 GHz。</string>
     <string name="settings_car_hotspot_missing">留空时自动读车机系统里保存的热点名和密码，一般不用填；读不到就要手填：在车机「设置 → 网络/WiFi → 热点」里看当前的热点名称和密码，原样填到下面两栏（注意连过一次原厂 HiCar 之后热点名和密码都会变，别用旧的）。</string>

@@ -304,15 +304,17 @@ class HotspotRequestMachine(
 enum class HotspotMacSource(val label: String) {
     CONFIG("系统给的热点配置"),
     REPORTED("系统回报的热点信息"),
+    MANUAL("设置页手填的 BSSID"),
     INTERFACE("热点网卡的硬件地址"),
     LINK_LOCAL("由热点网卡的 IPv6 链路本地地址反推"),
     PLACEHOLDER("读不到真实地址，用占位值"),
 }
 
-/** 热点的频率（协商和连接串里报给手机）取自哪里。只有 [CONFIGURED] 不是推测。 */
+/** 热点的频率（协商和连接串里报给手机）取自哪里。只有 [ASSUMED_BAND]、[ASSUMED_DEFAULT] 是推测。 */
 enum class HotspotFrequencySource(val label: String, val verified: Boolean) {
     REPORTED("系统回报的热点实际频率", true),
     CONFIGURED("系统的热点配置里写明了信道", true),
+    MANUAL("设置页手填的信道", true),
     ASSUMED_BAND("推测：系统只说了频段、没说信道，按这个频段的常用信道", false),
     ASSUMED_DEFAULT("推测：读不到频段和信道，按 2.4 GHz 第 6 信道（本地热点默认开在 2.4 GHz）", false),
 }
@@ -455,6 +457,25 @@ object LocalHotspotRules {
         }
         WifiBand.GHZ_5 -> if (channel in 32..177) 5000 + 5 * channel else null
     }
+
+    /**
+     * 设置页手填的 BSSID：格式合法（按 [MacText.normalize] 的规则，大小写、`-` 分隔都收）返回整理后的写法，否则 null。
+     * 车主填的是实测到的真值，可以直接进连接串；填错了手机找不到热点，所以不合法的值一律当没填。
+     */
+    fun manualBssid(text: String?): String? = MacText.normalize(text)
+
+    /** 设置页手填的信道：认得出是 WiFi 信道号就返回信道号，否则 0（当没填）。 */
+    fun manualChannel(text: String?): Int {
+        val channel = text?.trim()?.toIntOrNull() ?: return 0
+        return if (frequencyOfManualChannel(channel) != null) channel else 0
+    }
+
+    /**
+     * 手填信道的中心频率：按信道号自己落在哪个频段换算（2.4 GHz 的 1～14、5 GHz 的 32～177），不按车主选的频段走：
+     * 填了 149 就是 5745 MHz。两个频段都没有这个信道号返回 null。
+     */
+    fun frequencyOfManualChannel(channel: Int): Int? =
+        frequencyOf(channel, WifiBand.GHZ_2) ?: frequencyOf(channel, WifiBand.GHZ_5)
 
     /**
      * 老式热点配置（安卓 8～10 的本地热点配置用它）的频段、信道字段：频段 0 = 2.4 GHz、1 = 5 GHz、-1 = 任选；

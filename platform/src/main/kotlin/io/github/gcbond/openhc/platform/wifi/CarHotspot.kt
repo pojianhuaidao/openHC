@@ -6,9 +6,23 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
 
-/** 车机自带热点：名称、密码、频段（设置里填的，或从车机系统里读到的）。toString 不含名称和密码。 */
-class CarHotspotSettings(val networkName: String, val passphrase: String, val band: WifiBand) {
-    override fun toString() = "CarHotspotSettings(${band.label}，网络名与密码不显示)"
+/**
+ * 车机自带热点：名称、密码、频段（设置里填的，或从车机系统里读到的），以及车主在设置页手填的 BSSID、信道。
+ *
+ * [manualBssid]、[manualChannel] 只作保底：系统回报了真实的 BSSID / 频率就用系统的，系统报不出来才用这两个
+ * （2026-11 实测：车机热点的 BSSID 是本地管理地址，重开热点不变，但恢复出厂会重生成）。toString 不含名称和密码，
+ * BSSID 只说填没填。
+ */
+class CarHotspotSettings(
+    val networkName: String,
+    val passphrase: String,
+    val band: WifiBand,
+    val manualBssid: String? = null,
+    val manualChannel: Int = 0,
+) {
+    override fun toString() =
+        "CarHotspotSettings(${band.label}，BSSID ${if (manualBssid != null) "手填" else "未填"}，" +
+            "信道 ${if (manualChannel > 0) manualChannel else "未填"}，网络名与密码不显示)"
 }
 
 /**
@@ -29,9 +43,11 @@ interface CarHotspotSwitch {
  * 普通应用开不了、也读不到系统的热点配置，所以：
  * - 热点要车主自己先开着，或者给了 [switch]（设置里打开了「自动打开车机热点」）由它先打开。[start] 后在 [FIND_WAIT_MS]
  *   内找开着的热点网卡（[LocalHotspotRules.pickInterface]，优先认打开前后新出现的地址），找不到就明说；
- * - 名称、密码用 [CarHotspotSettings] 里的（设置里填的，或从车机系统读到的）；BSSID 读热点网卡的硬件地址，读不到（安卓 11 起）由它的 IPv6 链路本地地址反推
- *   （[LocalHotspotRules.pickBssid]）；手机按 BSSID 找网，地址不对不加入；
- * - 频率按车主选的频段报常用信道（[LocalHotspotRules.estimateFrequency]）：同一频段内信道报错了手机还能自己找到（2026-11 实车）。
+ * - 名称、密码用 [CarHotspotSettings] 里的（设置里填的，或从车机系统读到的）；BSSID 先问系统要（[HotspotInfoWatcher]），
+ *   要不到才用设置页手填的 [CarHotspotSettings.manualBssid]，再不行读热点网卡的硬件地址，读不到（安卓 11 起）由它的
+ *   IPv6 链路本地地址反推（[LocalHotspotRules.pickBssid]）；手机按 BSSID 找网，地址不对不加入；
+ * - 频率先问系统要，要不到才用设置页手填的信道（[CarHotspotSettings.manualChannel]），再不行按车主选的频段报常用信道
+ *   （[LocalHotspotRules.estimateFrequency]）：同一频段内信道报错了手机还能自己找到（2026-11 实车）。
  * - 车主自己开的热点 [stop] 不关；[switch] 打开的由它在 [stop] 时关掉。开着期间每 [WATCH_MS] 看一次网卡上的地址还在不在，
  *   没了报 [LocalHotspotEvents.onLost]。
  *
@@ -116,10 +132,14 @@ class CarHotspot(
         val hardware = InterfaceAddresses.hardwareAddress(iface)
         val hardwareText = MacText.of(hardware) ?: InterfaceAddresses.hardwareAddressText(iface)
         val linkLocal = InterfaceAddresses.linkLocalMac(iface)
-        val (bssid, macSource) =
-            if (reported.bssid != null) reported.bssid to HotspotMacSource.REPORTED
-            else if (hardwareText != null) hardwareText to HotspotMacSource.INTERFACE
-            else LocalHotspotRules.pickBssid(null, hardware, null, linkLocal)
+        // BSSID 的取值顺序：系统回报的真实 BSSID > 设置页手填的 > 网卡硬件地址 > IPv6 反推 > 占位值。
+        val manualBssid = settings.manualBssid
+        val (bssid, macSource) = when {
+            reported.bssid != null -> reported.bssid to HotspotMacSource.REPORTED
+            manualBssid != null -> manualBssid to HotspotMacSource.MANUAL
+            hardwareText != null -> hardwareText to HotspotMacSource.INTERFACE
+            else -> LocalHotspotRules.pickBssid(null, hardware, null, linkLocal)
+        }
         log(
             "热点网卡 $iface（$ip）：硬件地址 ${MacText.mask(hardwareText ?: "读不到")}，" +
                 "由 IPv6 链路本地地址反推 ${MacText.mask(linkLocal ?: "推不出")}；BSSID 用 ${macSource.label}",
@@ -127,7 +147,7 @@ class CarHotspot(
         if (reported.bssid != null) {
             log("系统回报热点 BSSID ${MacText.mask(reported.bssid)}" + if (hardwareText != null && !reported.bssid.equals(hardwareText, ignoreCase = true)) "，与网卡硬件地址不同：连接串里用系统回报的这个" else "，与网卡硬件地址一致")
         } else {
-            log("系统没给热点 BSSID（${reported.missingReason ?: "原因不明"}）：连接串里只能用 ${macSource.label}，这是本次唯一没有系统真值的字段")
+            log("系统没给热点 BSSID（${reported.missingReason ?: "原因不明"}）：按 ${macSource.label} 取值" + if (manualBssid != null) "，设置页手填的值生效" else "，设置页也没填，这个字段没有系统真值")
         }
         InterfaceAddresses.crossCheck(hardwareText, linkLocal)?.let(log)
         if (macSource == HotspotMacSource.LINK_LOCAL) {
@@ -135,20 +155,27 @@ class CarHotspot(
         }
         if (macSource == HotspotMacSource.PLACEHOLDER) log("读不到热点的真实地址，连接串里用占位值：手机认不出这个热点，多半连不上")
         val (estimated, estimatedSource) = LocalHotspotRules.estimateFrequency(HotspotBandHint(settings.band, 0))
-        // 频率的取值顺序：系统回报的真实频率 > 系统扫描里同名热点的频率 > 按频段挑的常用信道（后者是推测）。
-        val measured = if (reported.frequencyMhz > 0 || estimatedSource.verified) null else HotspotProbe.measuredAp(app, settings.networkName, bssid)
+        val manualFrequency = LocalHotspotRules.frequencyOfManualChannel(settings.manualChannel) ?: 0
+        // 频率的取值顺序：系统回报的真实频率 > 设置页手填的信道 > 系统扫描里同名热点的频率 > 按频段挑的常用信道（后者是推测）。
+        val measured =
+            if (reported.frequencyMhz > 0 || manualFrequency > 0 || estimatedSource.verified) null
+            else HotspotProbe.measuredAp(app, settings.networkName, bssid)
         val frequency = when {
             reported.frequencyMhz > 0 -> reported.frequencyMhz
+            manualFrequency > 0 -> manualFrequency
             measured != null -> measured.frequencyMhz
             else -> estimated
         }
         val frequencySource = when {
             reported.frequencyMhz > 0 -> HotspotFrequencySource.REPORTED
+            manualFrequency > 0 -> HotspotFrequencySource.MANUAL
             measured != null && measured.frequencyMhz != estimated -> HotspotFrequencySource.REPORTED
             else -> estimatedSource
         }
         if (reported.frequencyMhz > 0) {
             log("系统回报热点频率 ${reported.frequencyMhz} MHz（信道 ${channelOf(reported.frequencyMhz)}）")
+        } else if (manualFrequency > 0) {
+            log("系统没给热点频率：按设置页手填的信道 ${settings.manualChannel} 报 $manualFrequency MHz")
         } else if (measured != null && measured.frequencyMhz != estimated) {
             log("热点频率按扫描到的同名热点改成 ${measured.frequencyMhz} MHz（原推测 $estimated MHz）")
         }
@@ -194,7 +221,8 @@ class CarHotspot(
                 hotspot.networkName,
                 hotspot.bssid,
                 hotspot.frequencyMhz,
-                hotspot.frequencySource.verified,
+                hotspot.bssidSource,
+                hotspot.frequencySource,
             )
         } catch (e: Throwable) {
             listOf("热点自检没能做完（${e.message ?: e.javaClass.simpleName}）")

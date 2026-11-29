@@ -50,12 +50,24 @@ object HotspotProbe {
         ssid: String,
         bssid: String,
         frequencyMhz: Int,
-        frequencyVerified: Boolean,
+        bssidSource: HotspotMacSource,
+        frequencySource: HotspotFrequencySource,
     ): List<String> {
         val lines = ArrayList<String>(6)
         lines += "热点自检｜连接串名称：${nameFact(ssid)}"
-        val frequency = if (frequencyVerified) "系统报的" else "推测的（手机得自己扫信道，报错了它仍可能连上）"
-        lines += "热点自检｜连接串地址 $bssid，频率 $frequencyMhz MHz（$frequency）"
+        val bssidFact = when (bssidSource) {
+            HotspotMacSource.REPORTED -> "系统报的"
+            HotspotMacSource.MANUAL -> "设置页手填的"
+            HotspotMacSource.CONFIGURED, HotspotMacSource.INTERFACE, HotspotMacSource.LINK_LOCAL -> "按网卡地址算的"
+            HotspotMacSource.PLACEHOLDER -> "占位值，手机找不到这个热点"
+        }
+        val frequency = when (frequencySource) {
+            HotspotFrequencySource.REPORTED, HotspotFrequencySource.CONFIGURED -> "系统报的"
+            HotspotFrequencySource.MANUAL -> "按设置页手填的信道换算的"
+            HotspotFrequencySource.ASSUMED_BAND, HotspotFrequencySource.ASSUMED_DEFAULT ->
+                "推测的（手机得自己扫信道，报错了它仍可能连上）"
+        }
+        lines += "热点自检｜连接串地址 $bssid（$bssidFact），频率 $frequencyMhz MHz（$frequency）"
         lines += "热点自检｜${ifaceFact(iface)}"
         lines += "热点自检｜${arpFact(iface)}"
         val (results, error) = readScans(context)

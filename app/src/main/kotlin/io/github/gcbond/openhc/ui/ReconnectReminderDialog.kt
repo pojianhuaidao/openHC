@@ -48,6 +48,8 @@ internal fun pendingSettingsSnapshot(context: Context, settings: AppSettings): M
             PendingSetting.CAR_HOTSPOT_NAME -> wireless.carHotspotName
             PendingSetting.CAR_HOTSPOT_PASSWORD -> wireless.carHotspotPassword
             PendingSetting.CAR_HOTSPOT_BAND -> wireless.carHotspotFiveGhz.toString()
+            PendingSetting.CAR_HOTSPOT_BSSID -> wireless.carHotspotBssid
+            PendingSetting.CAR_HOTSPOT_CHANNEL -> wireless.carHotspotChannel
             PendingSetting.CAR_HOTSPOT_AUTO -> CarHotspotAutoPreferences(context).enabled.toString()
             PendingSetting.SCAN_PAUSE -> ScanPausePreferences(context).enabled.toString()
         }
@@ -70,6 +72,8 @@ private fun PendingSetting.label(): Int = when (this) {
     PendingSetting.CAR_HOTSPOT_NAME -> R.string.settings_car_hotspot_name
     PendingSetting.CAR_HOTSPOT_PASSWORD -> R.string.settings_car_hotspot_password
     PendingSetting.CAR_HOTSPOT_BAND -> R.string.settings_car_hotspot_band
+    PendingSetting.CAR_HOTSPOT_BSSID -> R.string.settings_car_hotspot_bssid
+    PendingSetting.CAR_HOTSPOT_CHANNEL -> R.string.settings_car_hotspot_channel
     PendingSetting.CAR_HOTSPOT_AUTO -> R.string.settings_car_hotspot_auto
     PendingSetting.SCAN_PAUSE -> R.string.settings_scan_pause
 }
