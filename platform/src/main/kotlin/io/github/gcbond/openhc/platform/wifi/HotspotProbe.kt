@@ -156,15 +156,37 @@ object HotspotProbe {
             addr
         }
         val exact = hexIp != null && listening.any { it == hexIp }
-        val mapped = hexIp != null && listening.any { it.endsWith("FFFF" + hexIp) }
+        // /proc/net/tcp6 把 IPv4 映射地址写成 32 位十六进制：前 96 位全 0，然后 FFFF0000，再是 IPv4 的
+        // 四字节小端写法。所以是 endsWith("FFFF0000" + 小端 hexIp)，不是 "FFFF" + hexIp。
+        val mapped = hexIp != null && listening.any { it.endsWith("FFFF0000" + hexIp) }
         val wildcard = listening.any { it.all { c -> c == '0' } }
+        val bound = listening.joinToString("、") { readableAddr(it) }
         return when {
             exact -> "端口自检：$ip:$port 在监听（只绑了这个地址），手机连 $ip:$port 能到车机"
             mapped -> "端口自检：$port 在监听（IPv6 双栈、IPv4 映射到 $ip），手机连 $ip:$port 能到车机"
             wildcard -> "端口自检：$port 在监听，绑在通配地址上（0.0.0.0），手机从热点网段也能连"
-            listening.isNotEmpty() -> "端口自检：$port 有监听，但绑的地址不是 $ip（绑在 ${listening.joinToString("、")}）：手机照连接串里的 $ip 连不到"
+            listening.isNotEmpty() -> "端口自检：$port 有监听，但绑的地址不是 $ip（绑在 $bound）：手机照连接串里的 $ip 连不到"
             else -> "端口自检：现在没有 $port 的监听态（已建立的连接不算）：车机还没把端口守起来，手机这时连不上"
         }
+    }
+
+    /** 把 /proc/net/tcp(6) 里的地址写法还原成点分地址（认得 IPv4 映射）；认不出就原样返回。 */
+    private fun readableAddr(text: String): String {
+        val hex = text.uppercase()
+        if (hex.length == 8) return ipv4Of(hex) ?: text
+        if (hex.length == 32 && hex.startsWith(NET_TCP6_V4_PREFIX)) {
+            val mapped = ipv4Of(hex.substring(24))
+            if (mapped != null) return "$mapped（IPv4 映射）"
+        }
+        return text
+    }
+
+    /** 小端十六进制（8 位）转点分地址。 */
+    private fun ipv4Of(hex: String): String? {
+        if (hex.length != 8) return null
+        val bytes = hex.chunked(2).map { it.toIntOrNull(16) ?: return null }
+        if (bytes.size != 4) return null
+        return bytes.reversed().joinToString(".")
     }
 
     /** IPv4 点分地址转成 /proc/net/tcp 里的写法（小端 hex）。 */
@@ -184,7 +206,7 @@ object HotspotProbe {
         val matched = rows.drop(1)
             .map { row -> row.trim().split(WHITESPACE).filter { it.isNotEmpty() } }
             .filter { it.size >= 6 && it[5] == iface }
-        if (matched.isEmpty()) return "ARP 表里没有 $iface 上的邻居：手机加入热点并拿到地址之前不会出现条目，为空说明它大概没连上来"
+        if (matched.isEmpty()) return "ARP 表里没有 $iface 上的邻居条目（只陈述这条事实：手机连热点若用随机 MAC，或内核早清了邻居缓存，这里都不会留下手机条目）"
         // 全零 MAC 的条目是内核占位（没通或以前留下的），不能当「有设备连上」；只有真邻居才算。
         val real = matched.filter { it[3].uppercase() != UNSET_MAC }
         val unset = matched.size - real.size
@@ -195,7 +217,7 @@ object HotspotProbe {
         val phone = knownPhoneMac
         val hit = if (phone == null) null else real.firstOrNull { it[3].lowercase() == phone }
         return when {
-            hit != null -> "$head；手机 MAC $phone 在其中（${hit[0]}，flags ${hit[2]}）：手机确实加入了热点"
+            hit != null -> "$head；手机 MAC $phone 在表里（${hit[0]}，flags ${hit[2]}）：手机在热点网卡上有真实 ARP 记录"
             phone != null && real.isEmpty() -> "$head；手机 MAC $phone 还没出现，表里只有占位条目：到现在没看到手机的 ARP 往来"
             phone != null -> "$head；手机 MAC $phone 没出现：这些条目不是手机（内核残留、别的设备，或手机连热点时用了随机 MAC），不能据此认为手机连上了"
             else -> "$head；不知道手机 MAC，判不了这些条目里有没有手机"
@@ -328,4 +350,7 @@ object HotspotProbe {
 
     /** 看监听态用的两张表：v4 与 v6（双栈时 v4 连接可能落在 v6 表里）。 */
     private val TCP_TABLES = listOf("/proc/net/tcp", "/proc/net/tcp6")
+
+    /** /proc/net/tcp6 里 IPv4 映射地址的前 96 位（::ffff:0:0/96）。 */
+    private const val NET_TCP6_V4_PREFIX = "0000000000000000FFFF0000"
 }

@@ -57,6 +57,10 @@ class CarHotspot(
     /** [watch] 调了几次：每 [WATCH_PROBE_EVERY] 次打一次热点复盘。 */
     private var watchTicks = 0
 
+    /** 系统回报热点真实 BSSID/频率的回调（车机自带热点由系统 Tethering 管，要 registerSoftApCallback）。 */
+    private val infoWatcher: HotspotInfoWatcher? = (app.getSystemService(Context.WIFI_SERVICE) as? WifiManager)
+        ?.let { manager -> HotspotInfoWatcher(manager, { command -> handler.post(command) }, { log("车机热点：$it") }) }
+
     /** 自动打开前的网卡快照：打开后新出现的地址最像热点。 */
     private var before: Map<String, Set<String>> = emptyMap()
 
@@ -106,27 +110,46 @@ class CarHotspot(
             return
         }
         val (iface, ip) = picked
+        // 先问系统要这个热点的真实 BSSID 和频率：车机热点是系统（Tethering）开的，SoftApCallback 挂上就会立刻
+        // 回一次当前热点信息。这是唯一不靠推断的来源——不是网卡硬件地址、也不是按频段挑的常用信道。
+        val reported = systemHotspotInfo()
         val hardware = InterfaceAddresses.hardwareAddress(iface)
         val hardwareText = MacText.of(hardware) ?: InterfaceAddresses.hardwareAddressText(iface)
         val linkLocal = InterfaceAddresses.linkLocalMac(iface)
         val (bssid, macSource) =
-            if (hardwareText != null) hardwareText to HotspotMacSource.INTERFACE
+            if (reported.bssid != null) reported.bssid to HotspotMacSource.REPORTED
+            else if (hardwareText != null) hardwareText to HotspotMacSource.INTERFACE
             else LocalHotspotRules.pickBssid(null, hardware, null, linkLocal)
         log(
             "热点网卡 $iface（$ip）：硬件地址 ${MacText.mask(hardwareText ?: "读不到")}，" +
                 "由 IPv6 链路本地地址反推 ${MacText.mask(linkLocal ?: "推不出")}；BSSID 用 ${macSource.label}",
         )
+        if (reported.bssid != null) {
+            log("系统回报热点 BSSID ${MacText.mask(reported.bssid)}" + if (hardwareText != null && !reported.bssid.equals(hardwareText, ignoreCase = true)) "，与网卡硬件地址不同：连接串里用系统回报的这个" else "，与网卡硬件地址一致")
+        } else {
+            log("系统没给热点 BSSID（${reported.missingReason ?: "原因不明"}）：连接串里只能用 ${macSource.label}，这是本次唯一没有系统真值的字段")
+        }
         InterfaceAddresses.crossCheck(hardwareText, linkLocal)?.let(log)
         if (macSource == HotspotMacSource.LINK_LOCAL) {
             log("热点 BSSID 是 IPv6 反推的：安卓默认按隐私规则生成链路本地地址，反推出来的可能不是真 BSSID，手机照它找不到热点")
         }
         if (macSource == HotspotMacSource.PLACEHOLDER) log("读不到热点的真实地址，连接串里用占位值：手机认不出这个热点，多半连不上")
         val (estimated, estimatedSource) = LocalHotspotRules.estimateFrequency(HotspotBandHint(settings.band, 0))
-        // 频率是推测值时，用系统扫描里的同名热点校正一次（只认地址对得上、或唯一同名的那条）；扫不到就保持推测值。
-        val measured = if (estimatedSource.verified) null else HotspotProbe.measuredAp(app, settings.networkName, bssid)
-        val frequency = measured?.frequencyMhz ?: estimated
-        val frequencySource = if (frequency == estimated) estimatedSource else HotspotFrequencySource.REPORTED
-        if (measured != null && measured.frequencyMhz != estimated) {
+        // 频率的取值顺序：系统回报的真实频率 > 系统扫描里同名热点的频率 > 按频段挑的常用信道（后者是推测）。
+        val measured = if (reported.frequencyMhz > 0 || estimatedSource.verified) null else HotspotProbe.measuredAp(app, settings.networkName, bssid)
+        val frequency = when {
+            reported.frequencyMhz > 0 -> reported.frequencyMhz
+            measured != null -> measured.frequencyMhz
+            else -> estimated
+        }
+        val frequencySource = when {
+            reported.frequencyMhz > 0 -> HotspotFrequencySource.REPORTED
+            measured != null && measured.frequencyMhz != estimated -> HotspotFrequencySource.REPORTED
+            else -> estimatedSource
+        }
+        if (reported.frequencyMhz > 0) {
+            log("系统回报热点频率 ${reported.frequencyMhz} MHz（信道 ${channelOf(reported.frequencyMhz)}）")
+        } else if (measured != null && measured.frequencyMhz != estimated) {
             log("热点频率按扫描到的同名热点改成 ${measured.frequencyMhz} MHz（原推测 $estimated MHz）")
         }
         val hotspot = LocalHotspot(
@@ -190,11 +213,43 @@ class CarHotspot(
 
     private fun now() = SystemClock.elapsedRealtime()
 
+    /**
+     * 向系统要车机热点的真实信息（BSSID、频率）。挂上回调后系统会立刻把当前热点信息送一遍，
+     * 所以这里最多等 [SYSTEM_INFO_WAIT_MS]。系统不给就返回只有原因的结果，调用方据此在日志里如实标出哪个字段没有系统真值。
+     */
+    private fun systemHotspotInfo(): ReportedHotspotInfo {
+        val watcher = infoWatcher ?: return ReportedHotspotInfo(null, 0, "拿不到 WifiManager")
+        watcher.reset()
+        watcher.register()
+        if (!watcher.registered) return ReportedHotspotInfo(null, 0, "系统不给挂热点信息回调（见上一行回调日志）")
+        watcher.awaitInfo(SYSTEM_INFO_WAIT_MS)
+        val bssid = watcher.bssid?.let { MacText.normalize(it) }
+        val frequency = watcher.frequencyMhz
+        if (bssid == null && frequency <= 0) {
+            return ReportedHotspotInfo(null, 0, "回调挂上了，但 ${SYSTEM_INFO_WAIT_MS} 毫秒内系统没回报")
+        }
+        return ReportedHotspotInfo(bssid, frequency, null)
+    }
+
+    /** 频率换算信道号（2.4G 与 5G 两段）；算不出来给 0。 */
+    private fun channelOf(frequencyMhz: Int): Int = when {
+        frequencyMhz == 2484 -> 14
+        frequencyMhz in 2412..2472 -> (frequencyMhz - 2407) / 5
+        frequencyMhz in 5000..5900 -> (frequencyMhz - 5000) / 5
+        else -> 0
+    }
+
+    /** 系统回报的热点真实信息；[missingReason] 是拿不到时给日志看的原因。 */
+    private class ReportedHotspotInfo(val bssid: String?, val frequencyMhz: Int, val missingReason: String?)
+
     private companion object {
         /** 车主刚打开热点时网卡可能还没地址，最多等这么久。 */
         const val FIND_WAIT_MS = 5_000L
         const val POLL_MS = 500L
         const val WATCH_MS = 2_000L
+
+        /** 等系统回报热点真实 BSSID/频率的时间（挂上回调后系统会立刻送一次，正常几十毫秒就到）。 */
+        const val SYSTEM_INFO_WAIT_MS = 1_500L
 
         /** 每复查这么多次（[WATCH_MS] × N）打一次热点复盘，别把日志刷满。 */
         private const val WATCH_PROBE_EVERY = 5
