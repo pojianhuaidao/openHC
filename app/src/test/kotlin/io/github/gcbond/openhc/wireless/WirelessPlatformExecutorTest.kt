@@ -257,14 +257,15 @@ class WirelessPlatformExecutorTest {
     }
 
     @Test
-    fun eventsArePassedOnAndThePhoneMacIsMasked() {
+    fun eventsArePassedOnAndThePhoneMacIsPrintedInFull() {
         val h = Harness()
         h.executor.execute(WirelessAction.StartWifiNetwork(7))
         val sent = WirelessEvent.ConnectionInfoSent(41000, "02:AA:BB:CC:DD:EE", 149)
         h.executor.execute(sent)
         assertEquals(listOf<WirelessEvent>(sent), h.events)
-        assertTrue(h.logs.any { it.contains("02:**:**:**:DD:EE") }, h.logs.toString())
-        assertTrue(h.logs.none { it.contains("BB:CC:DD", ignoreCase = true) }, "日志里的 MAC 要打码")
+        // 手机 MAC 不是口令级信息，ARP 复盘要拿它认出是哪一条，这里要明文打。
+        assertTrue(h.logs.any { it.contains("02:AA:BB:CC:DD:EE") }, h.logs.toString())
+        assertTrue(h.logs.none { it.contains("passphrase", ignoreCase = true) }, "日志里不许出现口令")
     }
 
     @Test

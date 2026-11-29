@@ -162,11 +162,18 @@ class WirelessHotspotFlowTest {
 
         // 连接串发出后，日志说明热点方式以 TCP 连入为准，并写明端口后那一段的信道号和它的来源。
         h.executor.execute(WirelessEvent.ConnectionInfoSent(41000, "02:aa:bb:cc:dd:ee", channel = 6))
-        assertTrue(h.logs[h.logs.size - 2].contains("车机热点"))
-        assertTrue(h.logs.last().contains("信道号 6"), h.logs.last())
-        assertTrue(h.logs.last().contains("2437 MHz"), h.logs.last())
-        assertTrue(h.logs.last().contains(HotspotFrequencySource.ASSUMED_DEFAULT.label), h.logs.last())
-        assertTrue(h.logs.none { it.contains("bb:cc:dd") }, "日志里的 MAC 要打码")
+        assertTrue(h.logs.any { it.contains("车机热点") }, h.logs.toString())
+        val detail = h.logs.single { it.contains("连接串内容") }
+        assertTrue(detail.contains("192.168.43.1:41000"), detail)
+        assertTrue(detail.contains("OpenHC-Test"), detail)
+        assertTrue(detail.contains("02:12:34:56:78:9a"), detail)
+        assertTrue(detail.contains("信道 6"), detail)
+        assertTrue(detail.contains("2437 MHz"), detail)
+        assertTrue(detail.contains(HotspotFrequencySource.ASSUMED_DEFAULT.label), detail)
+        // 手机 MAC 明文打：ARP 复盘要靠它认出是哪一条；口令仍不许进日志。
+        assertTrue(h.logs.any { it.contains("02:aa:bb:cc:dd:ee") }, "手机 MAC 要明文")
+        assertTrue(h.logs.none { it.contains("abcd1234") }, "口令不许进日志")
+        assertTrue(h.logs.last().contains("端口自检") || h.logs.any { it.contains("端口自检") }, h.logs.toString())
 
         // 会话拆网：关热点；之后热点那边再来的结果不交回。
         h.executor.execute(WirelessAction.StopWifiNetwork(9))
