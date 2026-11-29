@@ -15,6 +15,7 @@ import io.github.gcbond.openhc.platform.wifi.DirectGroup
 import io.github.gcbond.openhc.platform.wifi.DirectGroupEvents
 import io.github.gcbond.openhc.platform.wifi.DirectMacSource
 import io.github.gcbond.openhc.platform.wifi.HotspotMacSource
+import io.github.gcbond.openhc.platform.wifi.HotspotProbe
 import io.github.gcbond.openhc.platform.wifi.LocalHotspot
 import io.github.gcbond.openhc.platform.wifi.LocalHotspotEvents
 import io.github.gcbond.openhc.platform.wifi.LocalHotspotHandle
@@ -113,15 +114,24 @@ internal class WirelessPlatformExecutor(
                             "（手机报的 MAC ${MacText.mask(output.phoneMac)}；组在 ${group?.frequencyMhz ?: "?"} MHz，${group?.frequencySource ?: "来源未知"}）",
                     )
                 } else if (output is WirelessEvent.ConnectionInfoSent) {
+                    val hotspot = readyHotspot
+                    // 手机 MAC 不是口令级敏感信息，这里打全：ARP 复盘要拿它认出是哪一条。
+                    HotspotProbe.notePhoneMac(output.phoneMac)
                     log(
                         "连接串已发给手机（端口 ${output.port}），等手机连上车机热点（以手机连上 TCP 端口为准，热点看不到终端列表）" +
-                            "（手机报的 MAC ${MacText.mask(output.phoneMac)}）",
+                            "（手机报的 MAC ${output.phoneMac}）",
                     )
-                    val hotspot = readyHotspot
+                    log(
+                        "连接串内容（不含口令）：车机 ${hotspot?.localIp ?: "?"}:${output.port}，热点名「${hotspot?.networkName ?: "?"}」，" +
+                            "BSSID ${hotspot?.bssid ?: "?"}（${hotspot?.bssidSource?.label ?: "来源未知"}），" +
+                            "${hotspot?.frequencyMhz ?: "?"} MHz（${hotspot?.frequencySource?.label ?: "未知"}），" +
+                            "信道 ${output.channel}，网卡 ${hotspot?.interfaceName ?: "?"}",
+                    )
                     log(
                         "连接串端口后一段填信道号 ${output.channel}：按报给手机的频率 ${hotspot?.frequencyMhz ?: "?"} MHz 换算，" +
                             "频率来源：${hotspot?.frequencySource?.label ?: "未知"}",
                     )
+                    hotspot?.let { log(HotspotProbe.portFact(it.localIp, output.port)) }
                 }
                 onEvent(output)
             }

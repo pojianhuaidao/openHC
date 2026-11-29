@@ -107,6 +107,73 @@ object HotspotProbe {
 
     // ------------------------------------------------------------ ARP 表
 
+    /**
+     * 手机在蓝牙上自报的 WiFi MAC，用来在 ARP 表里认出是哪一条；不知道时为 null。
+     * 注意手机连热点时可能用随机 MAC，与它蓝牙上报的不一定一致，所以比对不上也不能断定「手机没加入」。
+     */
+    @Volatile
+    private var knownPhoneMac: String? = null
+
+    /** 记下手机在蓝牙上自报的 WiFi MAC，之后每次 ARP 复盘都能指着它说是哪台。 */
+    fun notePhoneMac(mac: String) {
+        val text = mac.trim().lowercase()
+        if (MAC_TEXT.matches(text)) knownPhoneMac = text
+    }
+
+    /** 热点关掉时清掉，别拿上一条连接的手机去认下一次。 */
+    fun forgetPhoneMac() {
+        knownPhoneMac = null
+    }
+
+    /**
+     * 车机自己在热点地址上有没有监听这个端口。只读 /proc/net/tcp，不真连过去（真连会触发一次握手、把「手机连上了」判断搅乱）。
+     * 安卓 10 起普通应用常读不到这两张表，读不到就如实说读不到。
+     */
+    fun portFact(ip: String, port: Int): String {
+        val hexIp = ipv4Hex(ip)
+        val rows = mutableListOf<List<String>>()
+        var unreadable = 0
+        for (name in TCP_TABLES) {
+            try {
+                rows += File(name).readLines().drop(1)
+                    .map { row -> row.trim().split(WHITESPACE).filter { it.isNotEmpty() } }
+                    .filter { it.size >= 4 }
+            } catch (e: Exception) {
+                unreadable++
+            }
+        }
+        if (rows.isEmpty()) {
+            val why = if (unreadable > 0) "系统不给读 /proc/net/tcp（安卓 10 起普通应用受限）" else "/proc/net/tcp 是空的"
+            return "端口自检没做成：$why；没法从车机侧确认有没有在 $ip:$port 上监听"
+        }
+        val listening = rows.mapNotNull { row ->
+            val local = row[1]
+            val colon = local.lastIndexOf(':')
+            if (colon <= 0) return@mapNotNull null
+            val addr = local.substring(0, colon).uppercase()
+            val number = local.substring(colon + 1).toIntOrNull(16) ?: return@mapNotNull null
+            if (number != port || row[3] != "0A") return@mapNotNull null
+            addr
+        }
+        val exact = hexIp != null && listening.any { it == hexIp }
+        val mapped = hexIp != null && listening.any { it.endsWith("FFFF" + hexIp) }
+        val wildcard = listening.any { it.all { c -> c == '0' } }
+        return when {
+            exact -> "端口自检：$ip:$port 在监听（只绑了这个地址），手机连 $ip:$port 能到车机"
+            mapped -> "端口自检：$port 在监听（IPv6 双栈、IPv4 映射到 $ip），手机连 $ip:$port 能到车机"
+            wildcard -> "端口自检：$port 在监听，绑在通配地址上（0.0.0.0），手机从热点网段也能连"
+            listening.isNotEmpty() -> "端口自检：$port 有监听，但绑的地址不是 $ip（绑在 ${listening.joinToString("、")}）：手机照连接串里的 $ip 连不到"
+            else -> "端口自检：现在没有 $port 的监听态（已建立的连接不算）：车机还没把端口守起来，手机这时连不上"
+        }
+    }
+
+    /** IPv4 点分地址转成 /proc/net/tcp 里的写法（小端 hex）。 */
+    private fun ipv4Hex(ip: String): String? {
+        val parts = ip.split('.').map { it.toIntOrNull() ?: return null }
+        if (parts.size != 4 || parts.any { it !in 0..255 }) return null
+        return parts.reversed().joinToString("") { it.toString(16).uppercase().padStart(2, '0') }
+    }
+
     private fun arpFact(iface: String): String {
         val rows = try {
             File("/proc/net/arp").readLines()
@@ -118,11 +185,20 @@ object HotspotProbe {
             .map { row -> row.trim().split(WHITESPACE).filter { it.isNotEmpty() } }
             .filter { it.size >= 6 && it[5] == iface }
         if (matched.isEmpty()) return "ARP 表里没有 $iface 上的邻居：手机加入热点并拿到地址之前不会出现条目，为空说明它大概没连上来"
-        val complete = matched.count { it[2] == "0x2" }
-        val brief = matched.take(3).joinToString("；") { "${it[0]}（${it[3]}，flags ${it[2]}）" }
+        // 全零 MAC 的条目是内核占位（没通或以前留下的），不能当「有设备连上」；只有真邻居才算。
+        val real = matched.filter { it[3].uppercase() != UNSET_MAC }
+        val unset = matched.size - real.size
+        val complete = real.count { it[2] == "0x2" }
+        val brief = matched.take(MAX_ARP_BRIEF).joinToString("；") { "${it[0]}（${it[3]}，flags ${it[2]}）" }
+        val more = if (matched.size > MAX_ARP_BRIEF) "，另有 ${matched.size - MAX_ARP_BRIEF} 条未列" else ""
+        val head = "ARP 表里 $iface 上 ${matched.size} 条（全零 MAC 的占位 $unset 条；真邻居 ${real.size} 条，其中完整 $complete 条）：$brief$more"
+        val phone = knownPhoneMac
+        val hit = if (phone == null) null else real.firstOrNull { it[3].lowercase() == phone }
         return when {
-            complete == 0 -> "ARP 表里 $iface 上 ${matched.size} 条都不完整（$brief）：手机可能连上了但没拿到地址"
-            else -> "ARP 表里 $iface 上 $complete 条已完成（$brief）：至少有一台设备在这张网卡上通信过，手机确实连上了这个热点"
+            hit != null -> "$head；手机 MAC $phone 在其中（${hit[0]}，flags ${hit[2]}）：手机确实加入了热点"
+            phone != null && real.isEmpty() -> "$head；手机 MAC $phone 还没出现，表里只有占位条目：到现在没看到手机的 ARP 往来"
+            phone != null -> "$head；手机 MAC $phone 没出现：这些条目不是手机（内核残留、别的设备，或手机连热点时用了随机 MAC），不能据此认为手机连上了"
+            else -> "$head；不知道手机 MAC，判不了这些条目里有没有手机"
         }
     }
 
@@ -240,4 +316,16 @@ object HotspotProbe {
     private fun describe(e: Throwable): String = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
 
     private val WHITESPACE = Regex("\\s+")
+
+    /** ARP 表里「没通」的地址。 */
+    private val UNSET_MAC = "00:00:00:00:00:00"
+
+    /** 手机 MAC 的格式（小写、冒号分隔）。 */
+    private val MAC_TEXT = Regex("[0-9a-f]{2}(:[0-9a-f]{2}){5}")
+
+    /** ARP 复盘最多列这么多条，多了只报总数。 */
+    private const val MAX_ARP_BRIEF = 8
+
+    /** 看监听态用的两张表：v4 与 v6（双栈时 v4 连接可能落在 v6 表里）。 */
+    private val TCP_TABLES = listOf("/proc/net/tcp", "/proc/net/tcp6")
 }

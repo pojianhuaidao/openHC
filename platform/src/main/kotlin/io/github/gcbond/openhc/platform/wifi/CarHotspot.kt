@@ -80,6 +80,7 @@ class CarHotspot(
         handler.post {
             stopped = true
             handler.removeCallbacksAndMessages(null)
+            HotspotProbe.forgetPhoneMac()
             switch?.close()
             thread.quitSafely()
         }
@@ -147,9 +148,10 @@ class CarHotspot(
             events.onLost("车机自带热点关了（网卡 ${current.interfaceName} 上没有地址了）")
             return
         }
-        // 等手机加入、连端口这段时间里每 10 秒复查一次：手机有没有出现在热点上，日志进诊断包。
+        // 等手机加入、连端口这段时间里复查一次：手机有没有出现在热点上，日志进诊断包。
+        // 手机加入的头半分钟每 2 秒看一次（要看它到底有没有出现、第几秒出现），之后每 10 秒一次，别刷满日志。
         watchTicks++
-        if (watchTicks % WATCH_PROBE_EVERY == 0) {
+        if (watchTicks <= FAST_PROBE_TICKS || watchTicks % WATCH_PROBE_EVERY == 0) {
             val line = try {
                 HotspotProbe.joinFact(current.interfaceName)
             } catch (e: Throwable) {
@@ -196,5 +198,8 @@ class CarHotspot(
 
         /** 每复查这么多次（[WATCH_MS] × N）打一次热点复盘，别把日志刷满。 */
         private const val WATCH_PROBE_EVERY = 5
+
+        /** 刚就绪的头半分钟（[WATCH_MS] × N ≈ 30 秒）每次都打复盘：要看手机第几秒出现、还是根本没出现。 */
+        private const val FAST_PROBE_TICKS = 15
     }
 }

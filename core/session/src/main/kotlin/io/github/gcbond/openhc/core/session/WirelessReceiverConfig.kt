@@ -117,8 +117,8 @@ class WirelessTimeouts(
     val authMillis: Long = 120_000,
     /** 开热点，从认证通过、开始开热点时算起。 */
     val networkStartMillis: Long = 10_000,
-    /** 从向手机要 MAC 起，到手机连上车机热点上的 TCP。手机连热点、拿地址可能要好几秒。 */
-    val phoneJoinMillis: Long = 20_000,
+    /** 从向手机要 MAC 起，到手机连上车机热点上的 TCP。手机连热点、拿地址可能要好几十秒（车主还得手输密码）。 */
+    val phoneJoinMillis: Long = 45_000,
     /**
      * 车机主动回连：手机同意开认证子通道后，车机去连它的时限。手机只等约 10 秒；按 SDP 查再连比按通道号直连慢，留到 9 秒。
      */
