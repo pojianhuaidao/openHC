@@ -25,7 +25,7 @@ object HotspotSwitchCommand {
  *
  * 只做能还原的改动，规则：
  * - 打开前先在磁盘上记下「待关闭」，再去开；进程中途没了，下次启动、开机或点火、开始无线连接时（[recover]）按记号关掉；
- * - 热点本来就开着（车主自己开的）就不动它，结束时也不关；只关 OpenHC 这次打开的（[close] 带连接编号，别的连接关不了）；
+ * - 热点本来就开着（车主自己开的）就不动它，结束时也不关；只关 HiCar 这次打开的（[close] 带连接编号，别的连接关不了）；
  * - 关不成（例如 ADB 一时连不上）每 [RETRY_MILLIS] 重试，最多 [RETRY_LIMIT] 次，记号留着等下次 [recover]；
  * - 没打开成（ADB 没开、没授权、系统不支持）就什么都没改，记号清掉；结果不明（超时）时按打开了处理，结束时照样关；
  * - 上次留下的记号还在、热点又正开着：多半是上次没关成的那个，这次接手、用完关掉；
@@ -118,7 +118,7 @@ class CarHotspotAuto(
                 log("车机热点开着，是之前自动打开、还没关的：这次用完关掉")
             } else {
                 journal.pending = false
-                log("车机热点本来就开着（不是 OpenHC 开的），用完不关")
+                log("车机热点本来就开着（不是 HiCar 开的），用完不关")
             }
             AdbSwitchResult.FAILED -> {
                 owner = id
@@ -191,7 +191,7 @@ class CarHotspotAuto(
 fun AdbSwitchResult.hotspotOpenFailure(): String? = when (this) {
     AdbSwitchResult.DONE, AdbSwitchResult.READY, AdbSwitchResult.ALREADY_ON -> null
     AdbSwitchResult.ADB_OFF -> "车机的网络 ADB 没打开"
-    AdbSwitchResult.NOT_APPROVED -> "车机没有授权 OpenHC 调试"
+    AdbSwitchResult.NOT_APPROVED -> "车机没有授权 HiCar 调试"
     AdbSwitchResult.TLS_ONLY -> "车机只支持加密的无线调试"
     AdbSwitchResult.UNSUPPORTED -> "车机系统不支持"
     AdbSwitchResult.DENIED -> "车机系统不让打开"

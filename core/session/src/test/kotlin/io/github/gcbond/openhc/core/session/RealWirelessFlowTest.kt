@@ -192,7 +192,7 @@ class RealWirelessFlowTest {
         val text = tlv.bytes(tlv.ea()).toString(Charsets.UTF_8)
         assertEquals(0, tlv.remaining)
         assertEquals(
-            "${WirelessSynthetic.PHONE_WIFI_IP}##OpenHC-5678\n0a:1b:2c:3d:4e:5f\n${WirelessSynthetic.HOTSPOT_PASSPHRASE}\n2437\n1" +
+            "${WirelessSynthetic.PHONE_WIFI_IP}##HiCar-5678\n0a:1b:2c:3d:4e:5f\n${WirelessSynthetic.HOTSPOT_PASSPHRASE}\n2437\n1" +
                 "##version:3##40100##6##hicarApIp:${WirelessSynthetic.HOTSPOT_IP}",
             text,
         )

@@ -12,7 +12,7 @@ import io.github.gcbond.openhc.platform.media.MediaKeyForwarder
 import io.github.gcbond.openhc.platform.media.MediaKeySession
 
 /**
- * 车机的方向盘、媒体键转给手机（全进程唯一；有线和无线同时只有一个连接）。日志标签 `OpenHC-Keys`。
+ * 车机的方向盘、媒体键转给手机（全进程唯一；有线和无线同时只有一个连接）。日志标签 `HiCar-Keys`。
  *
  * 两个入口共用一个 [MediaKeyForwarder]（配对按下抬起、去掉重复）：
  * - **前台窗口**：主界面先把按键交给 [onWindowKey]，是媒体键、又有能发键的连接就吃掉并转给手机；
@@ -24,7 +24,7 @@ import io.github.gcbond.openhc.platform.media.MediaKeySession
  * （可以早于 [ready]）。公开方法任意线程可调，状态都在主线程上改；[onWindowKey] 只在主线程上调。
  */
 object MediaKeys {
-    private const val TAG = "OpenHC-Keys"
+    private const val TAG = "HiCar-Keys"
 
     /** 一次连接：[label] 用于日志，[send] 把一个按键投到协议线程上发出（不阻塞，主线程上调用）。 */
     class Target(val label: String, val send: (HiSightInput.Key) -> Unit) {
@@ -192,5 +192,5 @@ object MediaKeys {
 
     private fun yesNo(value: Boolean) = if (value) "是" else "否"
 
-    private const val SESSION_TAG = "OpenHC"
+    private const val SESSION_TAG = "HiCar"
 }

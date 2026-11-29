@@ -17,10 +17,10 @@ import java.util.Locale
 
 /** 从系统读车机的蓝牙地址和屏幕参数。 */
 internal object DeviceInfo {
-    private const val TAG = "OpenHC-Bluetooth"
+    private const val TAG = "HiCar-Bluetooth"
 
     /** 读到过一次就记下来：这次所有办法都读不到时接着用上次的，免得身份地址变来变去。 */
-    private const val CACHE_FILE = "openhc-bluetooth-address"
+    private const val CACHE_FILE = "hicar-bluetooth-address"
     private const val CACHE_KEY = "address"
 
     private const val ANDROID_12 = 31
@@ -291,7 +291,7 @@ internal object DeviceInfo {
 
     /**
      * 读系统属性（[ADDRESS_PROPERTIES]），返回第一个有效的。逐个打日志：哪个属性没值、哪个值不能认，
-     * 车机上 `adb logcat -s OpenHC-Bluetooth:I` 就能直接看出断在哪一级。
+     * 车机上 `adb logcat -s HiCar-Bluetooth:I` 就能直接看出断在哪一级。
      */
     private fun propertyAddress(): String? {
         for (key in ADDRESS_PROPERTIES) {

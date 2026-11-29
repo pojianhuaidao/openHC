@@ -21,7 +21,7 @@ import io.github.gcbond.openhc.core.session.WirelessStep as SessionStep
 class WirelessReducerTest {
 
     private val video = VideoParameters(1280, 720, 60, touchInput = true, keyInput = false, textInput = false)
-    private val qr = "hicar://car/connect?devicename=OpenHC-Test&mac=0A:1B:2C:3D:4E:5F&moduleid=000000&submoduleid=00&pin=135790&ability=6"
+    private val qr = "hicar://car/connect?devicename=HiCar-Test&mac=0A:1B:2C:3D:4E:5F&moduleid=000000&submoduleid=00&pin=135790&ability=6"
 
     private fun run(vararg signals: WirelessSignal, from: WirelessUiState = WirelessUiState()): WirelessUiState =
         signals.fold(from) { state, signal -> WirelessReducer.reduce(state, signal) }

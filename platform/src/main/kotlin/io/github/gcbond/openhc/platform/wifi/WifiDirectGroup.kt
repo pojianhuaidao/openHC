@@ -92,7 +92,7 @@ class WifiDirectGroupOwner(
     private val log: (String) -> Unit,
 ) : LocalHotspotHandle {
     private val app: Context = context.applicationContext ?: context
-    private val thread = HandlerThread("OpenHC-Direct").also { it.start() }
+    private val thread = HandlerThread("HiCar-Direct").also { it.start() }
     private val handler = Handler(thread.looper)
     private val random = SecureRandom().asKotlinRandom()
 

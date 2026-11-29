@@ -64,7 +64,7 @@ object DirectGroupRules {
     private fun isAlignable24(mhz: Int): Boolean = mhz in 2412..2462 && (mhz - 2412) % 5 == 0
 
     /** 组名：系统要求 `DIRECT-` 加两个字符开头，最长 32 字节。 */
-    fun networkName(random: Random): String = "DIRECT-" + token(random, 2) + "-OpenHC"
+    fun networkName(random: Random): String = "DIRECT-" + token(random, 2) + "-HiCar"
 
     /** 口令：16 个字母数字（WPA2-PSK 要 8～63 个可打印 ASCII 字符）。 */
     fun passphrase(random: Random): String = token(random, 16)

@@ -244,7 +244,7 @@ class WirelessReceiverSessionTest {
         )
         // 热点格式：网络段多一行加入标记 1，端口后多一段热点的信道号（2437 → 6）；手机地址取热点网段里的第一个空闲地址。
         assertEquals(
-            "${WirelessSynthetic.PHONE_WIFI_IP}##OpenHC-5678\n0a:1b:2c:3d:4e:5f\n${WirelessSynthetic.HOTSPOT_PASSPHRASE}\n2437\n1" +
+            "${WirelessSynthetic.PHONE_WIFI_IP}##HiCar-5678\n0a:1b:2c:3d:4e:5f\n${WirelessSynthetic.HOTSPOT_PASSPHRASE}\n2437\n1" +
                 "##version:3##40100##6##hicarApIp:${WirelessSynthetic.HOTSPOT_IP}",
             d.layers.bluetooth.lastInfo!!.encode(),
         )
@@ -496,7 +496,7 @@ class WirelessReceiverSessionTest {
         val info = d.layers.bluetooth.lastInfo!!
         assertEquals(WifiMode.DIRECT, info.mode)
         assertEquals(
-            "192.168.49.2##DIRECT-ab-OpenHC\n0a:1b:2c:3d:4e:5f\n${WirelessSynthetic.HOTSPOT_PASSPHRASE}\n5745" +
+            "192.168.49.2##DIRECT-ab-HiCar\n0a:1b:2c:3d:4e:5f\n${WirelessSynthetic.HOTSPOT_PASSPHRASE}\n5745" +
                 "##version:3##40100##hicarApIp:192.168.49.1",
             info.encode(),
         )
@@ -717,7 +717,7 @@ class WirelessReceiverSessionTest {
         assertFalse(text.contains(WirelessSynthetic.HOTSPOT_PASSPHRASE), text)
         val network = d.hotspotNetwork().toString()
         assertFalse(network.contains(WirelessSynthetic.HOTSPOT_PASSPHRASE), network)
-        assertFalse(network.contains("OpenHC-5678"), network)
+        assertFalse(network.contains("HiCar-5678"), network)
     }
 
     @Test

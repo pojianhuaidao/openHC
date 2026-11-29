@@ -149,7 +149,7 @@ class CarInfoTest {
 
     @Test
     fun hostIdentityFieldsGoIntoTlvs() {
-        val host = HostIdentity(modelId = "000001", subModelId = "FE", brand = "OpenHC", deviceName = "OpenHC Car")
+        val host = HostIdentity(modelId = "000001", subModelId = "FE", brand = "HiCar", deviceName = "HiCar Car")
         val info = CarInfo.parse(NearbySession.carInfo(host, Vectors.BT_1, Vectors.IP_1, Vectors.PORT_1))
         assertEquals("000001", info.modelId.toHex())
         assertEquals(0xFE, info.subModelId)

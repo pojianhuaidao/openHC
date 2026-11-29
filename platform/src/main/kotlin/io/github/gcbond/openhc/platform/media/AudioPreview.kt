@@ -22,7 +22,7 @@ object AudioPreview {
     )
 
     fun play(usage: AudioUsage, stream: Int, lowLatency: Boolean, onDone: (Result) -> Unit) {
-        Thread({ onDone(run(usage, stream, lowLatency)) }, "OpenHC-AudioPreview").start()
+        Thread({ onDone(run(usage, stream, lowLatency)) }, "HiCar-AudioPreview").start()
     }
 
     private fun run(usage: AudioUsage, stream: Int, lowLatency: Boolean): Result {

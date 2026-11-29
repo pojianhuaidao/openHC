@@ -106,7 +106,7 @@ class MainActivity : ComponentActivity() {
             toast("拿不到剪贴板")
             return
         }
-        clipboard.setPrimaryClip(ClipData.newPlainText("OpenHC 蓝牙探针结果", ProbeSession.exportText(this)))
+        clipboard.setPrimaryClip(ClipData.newPlainText("HiCar 蓝牙探针结果", ProbeSession.exportText(this)))
         toast("已复制全部结果（地址已打码）")
     }
 
@@ -161,7 +161,7 @@ private fun ProbeScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text("OpenHC 蓝牙探针", style = MaterialTheme.typography.headlineSmall)
+        Text("HiCar 蓝牙探针", style = MaterialTheme.typography.headlineSmall)
         Text(
             "风味 ${BuildConfig.FLAVOR} · targetSdk $targetSdk · 版本 ${BuildConfig.VERSION_NAME}",
             style = MaterialTheme.typography.bodySmall,

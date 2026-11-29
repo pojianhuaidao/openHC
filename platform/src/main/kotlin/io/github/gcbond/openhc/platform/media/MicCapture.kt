@@ -142,7 +142,7 @@ class MicCapture(
             running = true
         }
         listener.onEvent(Event.Opened(opened.source, opened.rate, opened.bufferBytes, echoState, noiseState))
-        val worker = Thread({ loop(rec, opened.rate) }, "OpenHC-MicCapture")
+        val worker = Thread({ loop(rec, opened.rate) }, "HiCar-MicCapture")
         thread = worker
         worker.start()
         return true

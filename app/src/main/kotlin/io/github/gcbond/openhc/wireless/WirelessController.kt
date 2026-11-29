@@ -14,7 +14,7 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import io.github.gcbond.openhc.IdentityLoader
-import io.github.gcbond.openhc.OpenHcApp
+import io.github.gcbond.openhc.HiCarApp
 import io.github.gcbond.openhc.audio.AudioOutput
 import io.github.gcbond.openhc.connection.BluetoothAddressPolicy
 import io.github.gcbond.openhc.connection.BluetoothSource
@@ -107,7 +107,7 @@ import kotlinx.coroutines.flow.update
  * 另一个设置：「只用数据线连接」开着时完全不做无线（不拨手机、开始不了，手机还没连上的扫码等待立刻停）。
  *
  * 线程：调度在自己的 [HandlerThread] 上串行执行，公开方法可以在任意线程调用（[sendInput] 在主线程，直接投到协议线程）。
- * 日志标签 `OpenHC-Wireless`。
+ * 日志标签 `HiCar-Wireless`。
  */
 class WirelessController(
     context: Context,
@@ -133,10 +133,10 @@ class WirelessController(
     private val app: Context = context.applicationContext ?: context
 
     /** 「连接时暂停车机 WiFi 扫描」；单元测试里没有应用对象时为 null。 */
-    private val scanPause: ScanPause? get() = (app as? OpenHcApp)?.scanPause
-    private val carHotspotAuto: CarHotspotAuto? get() = (app as? OpenHcApp)?.carHotspotAuto
+    private val scanPause: ScanPause? get() = (app as? HiCarApp)?.scanPause
+    private val carHotspotAuto: CarHotspotAuto? get() = (app as? HiCarApp)?.carHotspotAuto
     private val settings = AppSettings(app)
-    private val worker = HandlerThread("OpenHC-Wireless").also { it.start() }
+    private val worker = HandlerThread("HiCar-Wireless").also { it.start() }
     private val handler = Handler(worker.looper)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val trustDir by lazy { File(app.noBackupFilesDir, TRUST_DIR) }
@@ -773,7 +773,7 @@ class WirelessController(
         }, SURFACE_WAIT_MS)
     }
 
-    private fun uiVisible(): Boolean = (app as? OpenHcApp)?.uiVisibility?.visible != false
+    private fun uiVisible(): Boolean = (app as? HiCarApp)?.uiVisibility?.visible != false
 
     /**
      * 车机主动回连前把界面带到前台；界面已经在前台返回 false，否则发出打开请求后返回 true。
@@ -970,11 +970,11 @@ class WirelessController(
         val session: WirelessReceiverSession = WirelessReceiverSession(config, sink, audio)
         private val results = RunnerResults()
         val executor = WirelessPlatformExecutor(
-            openRfcomm = { name, uuid, events -> RfcommServer(adapter, name, uuid, events, "OpenHC-Rfcomm-$id") },
+            openRfcomm = { name, uuid, events -> RfcommServer(adapter, name, uuid, events, "HiCar-Rfcomm-$id") },
             dialRfcomm = { address, uuid, channel, events ->
                 val byChannel = channel.takeUnless { DebugOverrides.forceRfcommSdp }
                 if (channel != null && byChannel == null) Log.i(TAG, "[$id] 调试开关：认证子通道改按 SDP 查")
-                RfcommClient(adapter, address, uuid, events, "OpenHC-Wireless-$id-dial", byChannel)
+                RfcommClient(adapter, address, uuid, events, "HiCar-Wireless-$id-dial", byChannel)
             },
             // 会话在手机认证通过后才要热点；无线开着时热点已经先开好留着，这里直接接手。之前排的「恢复车机 WiFi」作废。
             startHotspot = { events ->
@@ -1009,7 +1009,7 @@ class WirelessController(
         val runner: SocketRunner = SocketRunner(
             bridge,
             { event -> onProtocolEvent(this, event) },
-            SocketRunner.Options(threadName = "OpenHC-Wireless-$id", log = { Log.i(TAG, "[$id] 执行器：$it") }),
+            SocketRunner.Options(threadName = "HiCar-Wireless-$id", log = { Log.i(TAG, "[$id] 执行器：$it") }),
         )
         val causes = WirelessEndTracker()
         var touchNegotiated = false
@@ -1162,7 +1162,7 @@ class WirelessController(
 
     /** 执行器意外退出（不会有 Ended 事件）时也要能收尾：另开一个线程等它结束。 */
     private fun watchTermination(current: Attempt) {
-        thread(name = "OpenHC-WirelessWatch-${current.id}", isDaemon = true) {
+        thread(name = "HiCar-WirelessWatch-${current.id}", isDaemon = true) {
             try {
                 while (!current.runner.awaitTermination(WATCH_SLICE_MS)) {
                     // 一直等到执行器结束。
@@ -1343,7 +1343,7 @@ class WirelessController(
         /** 车机主动回连时界面不在前台：带到前台后等这么久再拨（界面一般 1 秒内出来；出不来也照拨）。 */
         const val SURFACE_WAIT_MS = 1_500L
 
-        const val TAG = "OpenHC-Wireless"
+        const val TAG = "HiCar-Wireless"
 
         /** 与有线共用同一份配对记录：同一台手机有线、无线配一次就行。 */
         const val TRUST_DIR = "trust"

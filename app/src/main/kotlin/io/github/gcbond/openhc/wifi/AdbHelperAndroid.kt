@@ -118,7 +118,7 @@ internal class LocalAdbRunner(context: Context, private val helper: AdbHelper, p
         /** 小程序 10 秒内自己退出，这里多留一些启动时间。 */
         const val COMMAND_TIMEOUT_MS = 20_000
         const val KEY_DIR = "adb"
-        const val KEY_COMMENT = "OpenHC"
+        const val KEY_COMMENT = "HiCar"
         val keyLock = Any()
 
         /** 读本应用的 ADB 钥匙，没有就生成一把。几个功能的后台线程可能同时来读，加锁免得各生成一把。 */
@@ -137,7 +137,7 @@ internal class LocalAdbRunner(context: Context, private val helper: AdbHelper, p
             val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(AdbAuth.KEY_BITS) }.generateKeyPair()
             private.writeBytes(pair.private.encoded)
             public.writeBytes(pair.public.encoded)
-            Log.i("OpenHC-Adb", "生成了本应用的 ADB 钥匙")
+            Log.i("HiCar-Adb", "生成了本应用的 ADB 钥匙")
             pair
         }
     }

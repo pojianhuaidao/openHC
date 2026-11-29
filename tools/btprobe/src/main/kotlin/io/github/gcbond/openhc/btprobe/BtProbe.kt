@@ -665,8 +665,8 @@ class BtProbe(
         // 车机把它的实际通道号通过协议告诉手机，手机按通道号直连、不查 SDP。
         val UUID_A: UUID = UUID.fromString("0000FE35-0000-1000-8000-00805F9B34FB")
         val UUID_B: UUID = UUID.fromString("0000FE36-0000-1000-8000-00805F9B34FB")
-        const val NAME_A = "OpenHC-Probe-A"
-        const val NAME_B = "OpenHC-Probe-B"
+        const val NAME_A = "HiCar-Probe-A"
+        const val NAME_B = "HiCar-Probe-B"
 
         const val SEC_SYSTEM = "系统信息"
         const val SEC_ADDRESS = "本机蓝牙地址"

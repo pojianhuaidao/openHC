@@ -16,7 +16,7 @@ class ClarityPreferences(context: Context) {
         set(value) = prefs.edit { putString(KEY_CLARITY, value.key) }
 
     private companion object {
-        const val FILE = "openhc-clarity"
+        const val FILE = "hicar-clarity"
         const val KEY_CLARITY = "clarity"
     }
 }

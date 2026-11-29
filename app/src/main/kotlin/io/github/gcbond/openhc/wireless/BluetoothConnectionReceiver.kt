@@ -7,7 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.core.content.IntentCompat
-import io.github.gcbond.openhc.OpenHcApp
+import io.github.gcbond.openhc.HiCarApp
 import io.github.gcbond.openhc.platform.log.Log
 
 /**
@@ -39,12 +39,12 @@ class BluetoothConnectionReceiver : BroadcastReceiver() {
         } catch (e: RuntimeException) {
             null
         } ?: return
-        val app = context.applicationContext as? OpenHcApp ?: return
+        val app = context.applicationContext as? HiCarApp ?: return
         app.wireless.onPhoneBluetooth(connected, address)
     }
 
     companion object {
-        private const val TAG = "OpenHC-Wireless"
+        private const val TAG = "HiCar-Wireless"
 
         /** 按设置启用或停用清单里的这个接收器。立即生效，不影响正在运行的进程。 */
         fun sync(context: Context, enabled: Boolean) {

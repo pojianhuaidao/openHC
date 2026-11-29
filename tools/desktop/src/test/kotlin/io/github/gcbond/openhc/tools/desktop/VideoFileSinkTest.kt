@@ -40,7 +40,7 @@ class VideoFileSinkTest {
 
     @Test
     fun writesFramesAndCounts() {
-        val dir = Files.createTempDirectory("openhc-video-test")
+        val dir = Files.createTempDirectory("hicar-video-test")
         val path = dir.resolve("out.h264")
         try {
             val sink = VideoFileSink.create(path)

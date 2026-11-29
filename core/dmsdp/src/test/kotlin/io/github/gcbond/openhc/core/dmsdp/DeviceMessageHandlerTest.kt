@@ -44,10 +44,10 @@ class DeviceMessageHandlerTest {
         assertEquals(CrossVectors.DEVICE_101_REPLY_DISPLAY, DeviceMessageHandler(Synthetic.config()).run(hex(CrossVectors.PHONE_101)).replies.single().toHex())
         assertEquals(
             CrossVectors.DEVICE_101_REPLY_PLAIN,
-            DeviceMessageHandler(Synthetic.config(display = null, name = "OpenHC")).run(hex(CrossVectors.PHONE_101)).replies.single().toHex(),
+            DeviceMessageHandler(Synthetic.config(display = null, name = "HiCar")).run(hex(CrossVectors.PHONE_101)).replies.single().toHex(),
         )
         val minimal = DmsdpConfig.Display(width = 800, height = 480, density = 1.0, dpi = 160, fps = 60)
-        val exchange = DeviceMessageHandler(Synthetic.config(display = minimal, name = "OpenHC"))
+        val exchange = DeviceMessageHandler(Synthetic.config(display = minimal, name = "HiCar"))
         assertEquals(CrossVectors.DEVICE_101_REPLY_MIN, exchange.run(hex(CrossVectors.PHONE_101)).replies.single().toHex())
         assertEquals(CrossVectors.DEVICE_102_DISPLAY_MIN, exchange.run(hex("e80027ffff")).replies.single().toHex())
         assertEquals(CrossVectors.DEVICE_102_DISPLAY, DeviceMessageHandler(Synthetic.config()).run(hex("e800000008")).replies.single().toHex())

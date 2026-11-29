@@ -19,7 +19,7 @@ import kotlin.test.assertTrue
 
 /** 落盘的信任库：读写、原子替换、损坏处理。身份、密钥都是合成值。 */
 class FileTrustStoreTest {
-    private val root: File = Files.createTempDirectory("openhc-app-trust").toFile()
+    private val root: File = Files.createTempDirectory("hicar-app-trust").toFile()
     private val dir = File(root, "trust")
     private val service = ServiceId.of(AuthServiceIdentity("org.example.auth", "EXAMPLE"))
     private val carId = "0123456789ABCDEF".toByteArray(Charsets.US_ASCII)

@@ -33,7 +33,7 @@ internal object AudioCaptureFactory {
  */
 private class FileAudioCapture(private val dir: File, private val attemptId: Int) : AudioCapture {
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "OpenHC-AudioCapture").also { it.isDaemon = true }
+        Thread(runnable, "HiCar-AudioCapture").also { it.isDaemon = true }
     }
     private val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
     private val startNanos = System.nanoTime()
@@ -186,7 +186,7 @@ private class FileAudioCapture(private val dir: File, private val attemptId: Int
 
     companion object {
         const val DIR_NAME = "audio-capture"
-        const val TAG = "OpenHC-Audio"
+        const val TAG = "HiCar-Audio"
         private const val MIB = 1024L * 1024
         const val LIMIT_BYTES = 8 * MIB
         const val KEEP_FILES = 40

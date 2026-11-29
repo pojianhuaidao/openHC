@@ -20,7 +20,7 @@ import io.github.gcbond.openhc.settings.WirelessPreferences
 import io.github.gcbond.openhc.wireless.WirelessPermissions
 
 /**
- * 设置「开机自动打开 OpenHC」（默认关）的安卓接线。开关的状态就是开机广播接收器的启用状态，不另存：
+ * 设置「开机自动打开 HiCar」（默认关）的安卓接线。开关的状态就是开机广播接收器的启用状态，不另存：
  * 关着时接收器停用，开机时系统根本不会为它拉起进程。它下面的「开机静默连接」（默认关）另存一个值（[isSilent]），
  * 只在开机自动打开开着时起作用（[silentEffective]），接线见 SilentConnect.kt。
  *
@@ -178,11 +178,11 @@ internal object BootStart {
         context.applicationContext.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
 
     private val PLUGGED_MODES = setOf(PhoneUsbMode.NORMAL, PhoneUsbMode.USB_DEBUGGING)
-    private const val PREFS_FILE = "openhc-boot"
+    private const val PREFS_FILE = "hicar-boot"
     private const val KEY_LAST_BOOT = "last_boot"
     private const val KEY_SILENT = "silent_connect"
 
     /** 比亚迪「选择禁止后台启动项」对话框的动作（清单里的 queries 也要声明，安卓 11 起才查得到）。 */
     private const val ACTION_BYD_APP_START_MANAGEMENT = "android.intent.action.BYD_APPSTARTMANAGEMENT"
-    const val TAG = "OpenHC-Boot"
+    const val TAG = "HiCar-Boot"
 }

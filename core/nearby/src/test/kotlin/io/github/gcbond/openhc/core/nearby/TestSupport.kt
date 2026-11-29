@@ -87,7 +87,7 @@ internal object Vectors {
     const val ENC_FRAME_24 = "7f80818a8188b1b2b3b4b5b6b7b89315fd0bd9f7fd86848e1541202544122d4d981779fa"
 
     /** 合成车机身份 1。 */
-    val HOST_1 = HostIdentity(modelId = "ABCDEF", subModelId = "01", brand = "OpenHC", deviceName = "OpenHC Car")
+    val HOST_1 = HostIdentity(modelId = "ABCDEF", subModelId = "01", brand = "HiCar", deviceName = "HiCar Car")
     const val BT_1 = "02:11:22:33:44:55"
     const val IP_1 = "192.168.66.123"
     const val PORT_1 = 40001
@@ -97,7 +97,7 @@ internal object Vectors {
         "b9fe15403dc621c166fbadcb6f0406021122334455060e3139322e3136382e36362e3132330704419c0000"
 
     /** 合成车机身份 2：另一组编号、地址、IP，端口取最大值。 */
-    val HOST_2 = HostIdentity(modelId = "123456", subModelId = "78", brand = "OpenHC", deviceName = "OpenHC Car")
+    val HOST_2 = HostIdentity(modelId = "123456", subModelId = "78", brand = "HiCar", deviceName = "HiCar Car")
     const val BT_2 = "0A:1B:2C:3D:4E:5F"
     const val IP_2 = "10.123.200.254"
     const val PORT_2 = 65535

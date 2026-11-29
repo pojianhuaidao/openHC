@@ -27,7 +27,7 @@ class RfcommServer(
     private val serviceName: String,
     private val uuid: UUID,
     private val events: RfcommEvents,
-    private val threadName: String = "OpenHC-Rfcomm",
+    private val threadName: String = "HiCar-Rfcomm",
 ) : RfcommEndpoint {
 
     private val lock = Any()

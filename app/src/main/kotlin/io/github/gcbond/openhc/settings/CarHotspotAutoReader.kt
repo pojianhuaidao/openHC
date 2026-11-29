@@ -43,7 +43,7 @@ internal object CarHotspotAutoReader {
                 cachedAt = SystemClock.elapsedRealtime()
                 reading = false
             }
-        }, "openhc-car-hotspot").start()
+        }, "hicar-car-hotspot").start()
     }
 
     /** 车机热点名改了、或者上次没读到时，把缓存作废，下一次连接重新读。 */

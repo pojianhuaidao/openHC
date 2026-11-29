@@ -242,7 +242,7 @@ private fun StreamChips(selected: Int, onSelect: (Int) -> Unit) {
 }
 
 /** 试听结果写进声音那一路的日志（和播放同一个标签）。 */
-private const val PREVIEW_TAG = "OpenHC-Audio"
+private const val PREVIEW_TAG = "HiCar-Audio"
 
 /** 每个声道格子的宽度：「自动」两个字也放得下。 */
 private val CHIP_WIDTH = 52.dp

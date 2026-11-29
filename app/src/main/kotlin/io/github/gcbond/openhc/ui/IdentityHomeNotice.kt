@@ -20,7 +20,7 @@ import io.github.gcbond.openhc.identity.BuildStamp
  * 首页顶上的兜底提示：安装包里的连接参数缺少或不能用时一张醒目的卡片，正常时不显示。
  * 连接参数不进仓库，构建时打进安装包（见 app/build.gradle.kts），软件里没有地方填写。
  *
- * 提示里带上这一份安装包的版本与安装时间：包内确实有 openhc-identity.json 却仍提示缺少时，
+ * 提示里带上这一份安装包的版本与安装时间：包内确实有 hicar-identity.json 却仍提示缺少时，
  * 靠它分辨车上跑的是不是刚装的那一份（[BuildStamp]）。
  */
 @Composable

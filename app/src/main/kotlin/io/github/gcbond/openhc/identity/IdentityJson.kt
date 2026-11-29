@@ -15,7 +15,7 @@ import java.io.InputStream
 class IdentityTooLargeException : IOException("文件太大（超过 ${IdentityJson.MAX_BYTES / 1024} KB）")
 
 /**
- * 身份参数文件（app/src/main/assets/openhc-identity.json）的读写辅助。纯逻辑，不引用安卓类。
+ * 身份参数文件（app/src/main/assets/hicar-identity.json）的读写辅助。纯逻辑，不引用安卓类。
  *
  * 软件里保存的那份一律是 [encode] 出来的规范格式：字段齐全、密钥是带补齐的 Base64、车型编号大写，
  * 和导入的文件、粘贴的文字、手填的表单从哪条路来无关。

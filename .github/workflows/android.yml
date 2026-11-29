@@ -17,11 +17,11 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      # 连接参数只放在仓库 secret 里，构建期临时落盘，由 app/build.gradle.kts 的 OPENHC_IDENTITY_DIR
-      # 打进 assets/openhc-identity.json；随 runner 销毁，不进仓库、不进日志。
+      # 连接参数只放在仓库 secret 里，构建期临时落盘，由 app/build.gradle.kts 的 HICAR_IDENTITY_DIR
+      # 打进 assets/hicar-identity.json；随 runner 销毁，不进仓库、不进日志。
       # 配置：Settings → Secrets and variables → Actions → New repository secret，
-      # 名称 OPENHC_IDENTITY_JSON，值为 openhc-identity.json 的完整内容（格式见 docs/identity.example.json）。
-      OPENHC_IDENTITY_JSON: ${{ secrets.OPENHC_IDENTITY_JSON }}
+      # 名称 HICAR_IDENTITY_JSON，值为 hicar-identity.json 的完整内容（格式见 docs/identity.example.json）。
+      HICAR_IDENTITY_JSON: ${{ secrets.HICAR_IDENTITY_JSON }}
     steps:
       - uses: actions/checkout@v4
       - name: 拒绝提交凭据（见 SECURITY.md）
@@ -44,7 +44,7 @@ jobs:
             exit 0
           fi
           mkdir -p "${HOME}/.android"
-          dir="${RUNNER_TEMP}/openhc-debug-sign"
+          dir="${RUNNER_TEMP}/hicar-debug-sign"
           mkdir -p "$dir"
           ks="${dir}/debug.keystore"
           # secret 可能被写入时的编辑器带入换行/空白，先清干净再解码，否则 base64 -d 报 invalid input。
@@ -52,24 +52,24 @@ jobs:
           chmod 600 "${ks}"
           keytool -list -keystore "${ks}" -storepass android | grep -i androiddebugkey
           # app/build.gradle.kts 按这个变量显式绑定 debug 签名，不靠 AGP 去猜默认路径。
-          echo "OPENHC_DEBUG_KEYSTORE=${ks}" >> "$GITHUB_ENV"
+          echo "HICAR_DEBUG_KEYSTORE=${ks}" >> "$GITHUB_ENV"
           # 同时放到 AGP 默认位置，作为其他任务的兜底。
           cp "${ks}" "${HOME}/.android/debug.keystore"
           echo "已使用固定调试签名密钥，后续包可直接覆盖安装"
-      - name: 注入连接参数 openhc-identity.json
+      - name: 注入连接参数 hicar-identity.json
         id: identity
         run: |
           set -euo pipefail
-          if [ -z "${OPENHC_IDENTITY_JSON}" ]; then
-            echo "::warning::仓库没有配置 secret OPENHC_IDENTITY_JSON，本次构建的安装包不会带连接参数。"
+          if [ -z "${HICAR_IDENTITY_JSON}" ]; then
+            echo "::warning::仓库没有配置 secret HICAR_IDENTITY_JSON，本次构建的安装包不会带连接参数。"
             echo "have_identity=0" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          dir="${RUNNER_TEMP}/openhc-identity"
+          dir="${RUNNER_TEMP}/hicar-identity"
           mkdir -p "$dir"
-          printf '%s\n' "${OPENHC_IDENTITY_JSON}" > "$dir/openhc-identity.json"
-          chmod 600 "$dir/openhc-identity.json"
-          python3 - "$dir/openhc-identity.json" <<'PY'
+          printf '%s\n' "${HICAR_IDENTITY_JSON}" > "$dir/hicar-identity.json"
+          chmod 600 "$dir/hicar-identity.json"
+          python3 - "$dir/hicar-identity.json" <<'PY'
           import json
           import sys
 
@@ -78,14 +78,14 @@ jobs:
               with open(path, encoding="utf-8") as f:
                   data = json.load(f)
           except json.JSONDecodeError as exc:
-              sys.exit("secret OPENHC_IDENTITY_JSON 不是合法 JSON：" + str(exc))
+              sys.exit("secret HICAR_IDENTITY_JSON 不是合法 JSON：" + str(exc))
           missing = [k for k in ("format", "host", "nearbyKeys", "authService") if k not in data]
           if missing:
-              sys.exit("openhc-identity.json 缺少字段：" + "、".join(missing))
+              sys.exit("hicar-identity.json 缺少字段：" + "、".join(missing))
           print("连接参数字段完整（format/host/nearbyKeys/authService）")
           PY
-          # app/build.gradle.kts 会校验这个目录里只能有 openhc-identity.json
-          echo "OPENHC_IDENTITY_DIR=${dir}" >> "$GITHUB_ENV"
+          # app/build.gradle.kts 会校验这个目录里只能有 hicar-identity.json
+          echo "HICAR_IDENTITY_DIR=${dir}" >> "$GITHUB_ENV"
           echo "have_identity=1" >> "$GITHUB_OUTPUT"
       - name: 检查并构建调试包
         run: ./gradlew --console=plain check assembleDebug
@@ -118,7 +118,7 @@ jobs:
           import zipfile
 
           apk = sys.argv[1]
-          name = "assets/openhc-identity.json"
+          name = "assets/hicar-identity.json"
           with zipfile.ZipFile(apk) as z:
               if name not in z.namelist():
                   sys.exit("::error::APK 里没有 " + name + "，连接参数没有打进去")
@@ -175,7 +175,7 @@ jobs:
       - name: 上传 APK
         uses: actions/upload-artifact@v4
         with:
-          name: openhc-debug-${{ github.sha }}
+          name: hicar-debug-${{ github.sha }}
           path: |
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/apk/debug/BUILD_INFO.txt
@@ -194,5 +194,5 @@ jobs:
         if: steps.identity.outputs.have_identity != '1'
         run: |
           echo "::error::安装包里没有连接参数，装上也连不上车机。请到 Settings → Secrets and variables → Actions"
-          echo "::error::添加 secret：名称 OPENHC_IDENTITY_JSON，值为 openhc-identity.json 的完整内容，然后重跑本 workflow。"
+          echo "::error::添加 secret：名称 HICAR_IDENTITY_JSON，值为 hicar-identity.json 的完整内容，然后重跑本 workflow。"
           exit 1

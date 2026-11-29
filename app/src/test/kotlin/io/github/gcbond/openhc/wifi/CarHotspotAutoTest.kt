@@ -226,12 +226,12 @@ class CarHotspotAutoTest {
             "CLASSPATH='/data/app/x-1/base.apk' app_process /system/bin ${HotspotSwitchCommand.MAIN_CLASS} start",
             helper.line("/data/app/x-1/base.apk", HotspotSwitchMain.START),
         )
-        assertEquals(AdbSwitchResult.DONE, helper.parse("noise\nOPENHC_HOTSPOT_SWITCH|DONE|state=13\n"))
-        assertEquals(AdbSwitchResult.ALREADY_ON, helper.parse("OPENHC_HOTSPOT_SWITCH|ALREADY_ON|state=13\r\n"))
-        assertEquals(AdbSwitchResult.UNSUPPORTED, helper.parse("OPENHC_HOTSPOT_SWITCH|UNSUPPORTED|-"))
-        assertEquals(AdbSwitchResult.FAILED, helper.parse("OPENHC_HOTSPOT_SWITCH|FAILED|code=3"))
+        assertEquals(AdbSwitchResult.DONE, helper.parse("noise\nHICAR_HOTSPOT_SWITCH|DONE|state=13\n"))
+        assertEquals(AdbSwitchResult.ALREADY_ON, helper.parse("HICAR_HOTSPOT_SWITCH|ALREADY_ON|state=13\r\n"))
+        assertEquals(AdbSwitchResult.UNSUPPORTED, helper.parse("HICAR_HOTSPOT_SWITCH|UNSUPPORTED|-"))
+        assertEquals(AdbSwitchResult.FAILED, helper.parse("HICAR_HOTSPOT_SWITCH|FAILED|code=3"))
         // 别的小程序的输出不认。
-        assertEquals(AdbSwitchResult.FAILED, helper.parse("OPENHC_SCAN_SWITCH|DONE|-"))
+        assertEquals(AdbSwitchResult.FAILED, helper.parse("HICAR_SCAN_SWITCH|DONE|-"))
         assertEquals(AdbSwitchResult.FAILED, helper.parse("Killed"))
     }
 }

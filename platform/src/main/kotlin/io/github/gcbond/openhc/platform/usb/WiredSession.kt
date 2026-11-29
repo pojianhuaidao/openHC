@@ -60,7 +60,7 @@ class WiredSession(
     private enum class Phase { IDLE, WAIT_PHONE, PERMISSION_PHONE, WAIT_NCM, PERMISSION_NCM, CONNECTED, ENDED }
 
     private val app: Context = context.applicationContext ?: context
-    private val permissionAction = app.packageName + ".openhc.WIRED_USB_PERMISSION"
+    private val permissionAction = app.packageName + ".hicar.WIRED_USB_PERMISSION"
     private val started = AtomicBoolean(false)
 
     @Volatile
@@ -101,7 +101,7 @@ class WiredSession(
     /** 开始会话，立即返回。只能调一次。 */
     fun start() {
         check(started.compareAndSet(false, true)) { "会话只能启动一次" }
-        val worker = HandlerThread("OpenHC-Wired").also { it.start() }
+        val worker = HandlerThread("HiCar-Wired").also { it.start() }
         thread = worker
         val h = Handler(worker.looper)
         handler = h
@@ -483,7 +483,7 @@ class WiredSession(
     }
 
     private companion object {
-        const val TAG = "OpenHC-Wired"
+        const val TAG = "HiCar-Wired"
         const val POLL_INTERVAL_MS = 1000L
         const val GRACE_POLL_MS = 50L
         const val CAR_INFO_ATTEMPTS = 3

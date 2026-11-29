@@ -6,7 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import io.github.gcbond.openhc.IdentityLoader
-import io.github.gcbond.openhc.OpenHcApp
+import io.github.gcbond.openhc.HiCarApp
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.platform.net.VpnConsent
 import io.github.gcbond.openhc.wireless.WirelessNetworkPlan
@@ -22,7 +22,7 @@ import io.github.gcbond.openhc.wireless.WirelessUiState
  * 由首页说明原因。全在主线程上。
  */
 internal class SilentBootWatch(
-    private val app: OpenHcApp,
+    private val app: HiCarApp,
     private val pending: BroadcastReceiver.PendingResult?,
 ) {
     private val handler = Handler(Looper.getMainLooper())
@@ -123,7 +123,7 @@ internal class SilentBootWatch(
  *
  * 安卓 10 起后台应用打开界面要悬浮窗权限：没有的话请求不报错、界面不出来，这时前台服务的通知还在，点它回到本应用。
  */
-internal class ProjectionSurfacer(private val app: OpenHcApp) {
+internal class ProjectionSurfacer(private val app: HiCarApp) {
     private val tracker = SilentSurfaceTracker()
 
     /** 主线程。 */

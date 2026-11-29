@@ -162,11 +162,11 @@ class NcmDataPath(
     fun start() {
         check(started.compareAndSet(false, true)) { "数据面只能启动一次" }
         running.set(true)
-        receiver = Thread({ receiveLoop() }, "OpenHC-NcmRx").apply {
+        receiver = Thread({ receiveLoop() }, "HiCar-NcmRx").apply {
             isDaemon = true
             start()
         }
-        transmitter = Thread({ transmitLoop() }, "OpenHC-NcmTx").apply {
+        transmitter = Thread({ transmitLoop() }, "HiCar-NcmTx").apply {
             isDaemon = true
             start()
         }

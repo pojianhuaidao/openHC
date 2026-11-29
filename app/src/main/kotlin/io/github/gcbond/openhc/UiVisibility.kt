@@ -6,7 +6,7 @@ import android.os.Bundle
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * 本应用有没有界面在前台：至少一个 Activity 处于 started（看得见）。应用对象创建时登记（[OpenHcApp]），
+ * 本应用有没有界面在前台：至少一个 Activity 处于 started（看得见）。应用对象创建时登记（[HiCarApp]），
  * 系统的生命周期回调和 [Listener] 都在主线程上。
  *
  * 用处：开机静默连接时，手机连上了而界面不在前台才去把它带到前台；补配对时离开界面太久就自动收掉入口。

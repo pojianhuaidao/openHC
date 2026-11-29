@@ -1,7 +1,7 @@
 package io.github.gcbond.openhc.startup
 
 /**
- * 开机自动打开 OpenHC 的判定。纯逻辑，由 JVM 单元测试覆盖；接线见 [BootStartReceiver]、[BootStart]。
+ * 开机自动打开 HiCar 的判定。纯逻辑，由 JVM 单元测试覆盖；接线见 [BootStartReceiver]、[BootStart]。
  *
  * 做法：收到开机广播就打开界面（等于车主点了图标），界面再当作点了「开始」，进入等插线。这条路不在后台起服务，
  * 前台服务由界面打开以后发起。

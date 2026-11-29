@@ -19,6 +19,6 @@ class ExampleIdentityTest {
     @Test
     fun exampleParses() {
         val assets = IdentityJson.parseText(exampleFile().readText())
-        assertEquals("OpenHC", assets.host.deviceName)
+        assertEquals("HiCar", assets.host.deviceName)
     }
 }

@@ -48,7 +48,7 @@ internal class SyntheticFeeder(private val decoder: VideoDecoder, initialFps: In
     fun start() {
         if (running) return
         running = true
-        thread = Thread(::loop, "OpenHC-SyntheticFeeder").also { it.start() }
+        thread = Thread(::loop, "HiCar-SyntheticFeeder").also { it.start() }
     }
 
     fun stop() {

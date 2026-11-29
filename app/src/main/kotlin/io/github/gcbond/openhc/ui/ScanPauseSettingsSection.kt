@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import io.github.gcbond.openhc.OpenHcApp
+import io.github.gcbond.openhc.HiCarApp
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.wifi.ScanPause
 import io.github.gcbond.openhc.wifi.ScanPausePreferences
@@ -40,7 +40,7 @@ import io.github.gcbond.openhc.wifi.AdbSwitchResult
 @Composable
 internal fun ScanPauseSetting() {
     val context = LocalContext.current
-    val app = context.applicationContext as? OpenHcApp ?: return
+    val app = context.applicationContext as? HiCarApp ?: return
     val prefs = remember(context) { ScanPausePreferences(context) }
     var enabled by remember { mutableStateOf(prefs.enabled) }
     var confirming by remember { mutableStateOf(false) }

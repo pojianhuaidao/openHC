@@ -14,7 +14,7 @@ import java.lang.reflect.InvocationTargetException
  *
  * 为什么要换读取方式：安卓 11 起 `WifiManager.getSoftApConfiguration()`（以及更早的 `getWifiApConfiguration()`）
  * 都要系统的「网络设置」（`NETWORK_SETTINGS`）签名权限，普通应用调用直接抛 [SecurityException]，
- * OpenHC 装在这类车机上永远读不到，无线连接就卡在「读不到热点名称和密码」。所以改成按「谁真的能读到」的顺序试，
+ * HiCar 装在这类车机上永远读不到，无线连接就卡在「读不到热点名称和密码」。所以改成按「谁真的能读到」的顺序试，
  * 系统签名接口只当其中一条普通通道，不再是唯一通道，也不再拿它当失败提示的理由。
  *
  * 读取顺序（前面的读到有效名称就用前面的）：

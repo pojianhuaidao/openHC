@@ -23,7 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import io.github.gcbond.openhc.OpenHcApp
+import io.github.gcbond.openhc.HiCarApp
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.settings.WirelessNetworkPreferences
 import io.github.gcbond.openhc.settings.WirelessPreferences
@@ -80,7 +80,7 @@ internal fun wirelessNetworkText(state: WirelessUiState): String {
 @Composable
 internal fun WifiRestoreCard(modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val wireless = remember(context) { (context.applicationContext as? OpenHcApp)?.wireless } ?: return
+    val wireless = remember(context) { (context.applicationContext as? HiCarApp)?.wireless } ?: return
     val needed by wireless.wifiRestore.needsUser.collectAsState()
     if (!needed) return
     CardBox(modifier.fillMaxWidth(), color = Palette.WarnBackground, border = Palette.WarnBorder) {

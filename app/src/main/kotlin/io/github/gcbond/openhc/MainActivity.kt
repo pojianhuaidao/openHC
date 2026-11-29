@@ -48,7 +48,7 @@ import io.github.gcbond.openhc.startup.BootStart
 import io.github.gcbond.openhc.startup.BootStartPolicy
 import io.github.gcbond.openhc.ui.HomeActions
 import io.github.gcbond.openhc.ui.HomeScreen
-import io.github.gcbond.openhc.ui.OpenHcTheme
+import io.github.gcbond.openhc.ui.HiCarTheme
 import io.github.gcbond.openhc.ui.Palette
 import io.github.gcbond.openhc.ui.ProjectionScreen
 import io.github.gcbond.openhc.ui.ReconnectReminderDialog
@@ -91,8 +91,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var settings: AppSettings
     private var pendingStart: StartKind? = null
 
-    private val controller: ConnectionController get() = (application as OpenHcApp).connection
-    private val wireless: WirelessController get() = (application as OpenHcApp).wireless
+    private val controller: ConnectionController get() = (application as HiCarApp).connection
+    private val wireless: WirelessController get() = (application as HiCarApp).wireless
 
     /** 无线连接开始前申请权限；结果回调要在 onCreate 之前注册，所以在构造时创建。 */
     private val wirelessStart = WirelessStartFlow(this) { wireless }
@@ -161,7 +161,7 @@ class MainActivity : ComponentActivity() {
             phonePlugged = { controller.phonePlugged() },
         )
         setContent {
-            OpenHcTheme {
+            HiCarTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = Palette.Background) {
                     AppRoot(controller, settings, identity, actions, wireless, wirelessStart)
                 }
@@ -301,7 +301,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
-        const val TAG = "OpenHC-App"
+        const val TAG = "HiCar-App"
     }
 }
 

@@ -55,7 +55,7 @@ class AppSettings(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_NOTIFICATION_ASKED, value) }
 
     private companion object {
-        const val FILE = "openhc-settings"
+        const val FILE = "hicar-settings"
         const val KEY_FPS = "fps"
         const val KEY_UI_SCALE = "ui_scale_percent"
         const val KEY_MANUAL_BT = "manual_bluetooth_address"

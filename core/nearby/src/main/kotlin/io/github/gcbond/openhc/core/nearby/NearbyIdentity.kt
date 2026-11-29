@@ -18,7 +18,7 @@ internal class NearbyIdentity(host: HostIdentity, bluetoothAddress: String?) {
     val subModelId: Int = host.subModelId.hexToBytes()[0].toInt() and 0xFF
 
     /**
-     * 线上发出去的蓝牙地址（6 字节）。取不到（传 null）时 OpenHC 发 `02:00:00:00:00:00`，
+     * 线上发出去的蓝牙地址（6 字节）。取不到（传 null）时 HiCar 发 `02:00:00:00:00:00`，
      * 也就是安卓对普通应用隐藏真实地址时给的值；车机在这种情况下应该填什么还没有确认。
      */
     val bluetoothAddress: ByteArray =

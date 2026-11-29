@@ -19,7 +19,7 @@ class CarHotspotAutoPreferences(context: Context) : PendingJournal {
         set(value) = prefs.edit(commit = true) { putBoolean(KEY_PENDING, value) }
 
     private companion object {
-        const val FILE = "openhc-car-hotspot-auto"
+        const val FILE = "hicar-car-hotspot-auto"
         const val KEY_ENABLED = "enabled"
         const val KEY_PENDING = "pending"
     }
@@ -28,6 +28,6 @@ class CarHotspotAutoPreferences(context: Context) : PendingJournal {
 internal fun createCarHotspotAuto(context: Context): CarHotspotAuto = CarHotspotAuto(
     runner = LocalAdbRunner(context, HotspotSwitchCommand.helper, "CarHotspotAuto"),
     journal = CarHotspotAutoPreferences(context),
-    worker = ExecutorWorker("openhc-car-hotspot-auto"),
+    worker = ExecutorWorker("hicar-car-hotspot-auto"),
     log = { Log.i("CarHotspotAuto", it) },
 )

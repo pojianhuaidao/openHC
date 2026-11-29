@@ -193,10 +193,10 @@ class ScanPauseTest {
         )
         assertEquals("CLASSPATH='/a'\\''b' app_process /system/bin ${ScanSwitchCommand.MAIN_CLASS} check", ScanSwitchCommand.line("/a'b", "check"))
         assertEquals(ScanSwitchMain::class.java.name, ScanSwitchCommand.MAIN_CLASS)
-        assertEquals(AdbSwitchResult.DONE, ScanSwitchCommand.parse("noise\nOPENHC_SCAN_SWITCH|DONE|enableWifiConnectivityManager\n"))
-        assertEquals(AdbSwitchResult.READY, ScanSwitchCommand.parse("OPENHC_SCAN_SWITCH|READY|allowAutojoinGlobal\r\n"))
-        assertEquals(AdbSwitchResult.UNSUPPORTED, ScanSwitchCommand.parse("OPENHC_SCAN_SWITCH|UNSUPPORTED|-"))
+        assertEquals(AdbSwitchResult.DONE, ScanSwitchCommand.parse("noise\nHICAR_SCAN_SWITCH|DONE|enableWifiConnectivityManager\n"))
+        assertEquals(AdbSwitchResult.READY, ScanSwitchCommand.parse("HICAR_SCAN_SWITCH|READY|allowAutojoinGlobal\r\n"))
+        assertEquals(AdbSwitchResult.UNSUPPORTED, ScanSwitchCommand.parse("HICAR_SCAN_SWITCH|UNSUPPORTED|-"))
         assertEquals(AdbSwitchResult.FAILED, ScanSwitchCommand.parse("Killed"))
-        assertEquals(AdbSwitchResult.FAILED, ScanSwitchCommand.parse("OPENHC_SCAN_SWITCH|WHAT|-"))
+        assertEquals(AdbSwitchResult.FAILED, ScanSwitchCommand.parse("HICAR_SCAN_SWITCH|WHAT|-"))
     }
 }

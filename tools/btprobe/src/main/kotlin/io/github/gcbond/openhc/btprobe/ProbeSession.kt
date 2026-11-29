@@ -20,7 +20,7 @@ import kotlin.concurrent.thread
  */
 object ProbeSession {
 
-    const val TAG = "OpenHC-BtProbe"
+    const val TAG = "HiCar-BtProbe"
     const val WAIT_SECONDS = 60
 
     val items = mutableStateListOf<ProbeItem>()
@@ -82,7 +82,7 @@ object ProbeSession {
     fun exportText(context: Context): String {
         val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(startedAtMillis))
         val header = listOf(
-            "OpenHC 蓝牙探针 ${BuildConfig.VERSION_NAME}（风味 ${BuildConfig.FLAVOR}，" +
+            "HiCar 蓝牙探针 ${BuildConfig.VERSION_NAME}（风味 ${BuildConfig.FLAVOR}，" +
                 "targetSdk ${context.applicationInfo.targetSdkVersion}）",
             "检测时间：$time",
             "说明：地址只留第一段和最后两段，屏幕上是完整值。结果含本机设备信息，不要提交进仓库，也不要原样贴到公开的地方。",

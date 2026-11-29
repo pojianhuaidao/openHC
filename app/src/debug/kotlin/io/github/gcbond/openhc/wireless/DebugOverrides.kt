@@ -5,10 +5,10 @@ package io.github.gcbond.openhc.wireless
  */
 internal object DebugOverrides {
     /**
-     * `adb shell setprop debug.openhc.rfcomm_sdp 1`：车机主动回连时，认证子通道不按手机给的通道号直连，
+     * `adb shell setprop debug.hicar.rfcomm_sdp 1`：车机主动回连时，认证子通道不按手机给的通道号直连，
      * 改按 SDP 查（验证拿不到直连接口的车机上那条退路）。设回 0 或清空恢复。
      */
-    val forceRfcommSdp: Boolean get() = property("debug.openhc.rfcomm_sdp") == "1"
+    val forceRfcommSdp: Boolean get() = property("debug.hicar.rfcomm_sdp") == "1"
 
     private fun property(key: String): String = try {
         Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, key) as? String ?: ""

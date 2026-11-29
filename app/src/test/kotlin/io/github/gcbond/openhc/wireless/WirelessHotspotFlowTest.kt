@@ -29,7 +29,7 @@ class WirelessHotspotFlowTest {
     private fun wireless(event: WirelessEvent) = WirelessSignal.Wireless(event)
     private fun session(event: SessionEvent) = WirelessSignal.Session(event)
 
-    private val qr = "hicar://car/connect?devicename=OpenHC-Test&mac=0A:1B:2C:3D:4E:5F&moduleid=000000&submoduleid=00&pin=135790&ability=6"
+    private val qr = "hicar://car/connect?devicename=HiCar-Test&mac=0A:1B:2C:3D:4E:5F&moduleid=000000&submoduleid=00&pin=135790&ability=6"
 
     @Test
     fun hotspotReadyBeforeNegotiationGoesStraightToSending() {
@@ -134,7 +134,7 @@ class WirelessHotspotFlowTest {
 
     private fun hotspot(frequency: Int = 2437, source: HotspotFrequencySource = HotspotFrequencySource.ASSUMED_DEFAULT) = LocalHotspot(
         localIp = "192.168.43.1",
-        networkName = "OpenHC-Test",
+        networkName = "HiCar-Test",
         bssid = "02:12:34:56:78:9a",
         passphrase = "abcd1234",
         frequencyMhz = frequency,
@@ -154,7 +154,7 @@ class WirelessHotspotFlowTest {
         assertEquals(listOf("ready 9"), h.results.lines)
         val net = h.results.network!!
         assertEquals("192.168.43.1", net.localIp)
-        assertEquals("OpenHC-Test", net.ssid)
+        assertEquals("HiCar-Test", net.ssid)
         assertEquals("02:12:34:56:78:9a", net.bssid)
         assertEquals("abcd1234", net.passphrase)
         assertEquals(2437, net.frequencyMhz)
@@ -165,7 +165,7 @@ class WirelessHotspotFlowTest {
         assertTrue(h.logs.any { it.contains("车机热点") }, h.logs.toString())
         val detail = h.logs.single { it.contains("连接串内容") }
         assertTrue(detail.contains("192.168.43.1:41000"), detail)
-        assertTrue(detail.contains("OpenHC-Test"), detail)
+        assertTrue(detail.contains("HiCar-Test"), detail)
         assertTrue(detail.contains("02:12:34:56:78:9a"), detail)
         assertTrue(detail.contains("信道 6"), detail)
         assertTrue(detail.contains("2437 MHz"), detail)

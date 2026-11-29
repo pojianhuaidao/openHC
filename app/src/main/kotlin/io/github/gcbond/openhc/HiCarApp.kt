@@ -15,7 +15,7 @@ import io.github.gcbond.openhc.wifi.createCarHotspotAuto
 import io.github.gcbond.openhc.wifi.createScanPause
 import io.github.gcbond.openhc.wireless.WirelessController
 
-class OpenHcApp : Application() {
+class HiCarApp : Application() {
 
     /** 有线投屏的总调度，进程内唯一。 */
     val connection: ConnectionController by lazy { ConnectionController(this) }

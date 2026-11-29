@@ -18,7 +18,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FileTrustStoreTest {
-    private val root: Path = Files.createTempDirectory("openhc-trust-test")
+    private val root: Path = Files.createTempDirectory("hicar-trust-test")
     private val service = ServiceId.of(AuthServiceIdentity("org.example.auth", "EXAMPLE"))
     private val carId = "0123456789ABCDEF".toByteArray(Charsets.US_ASCII)
     private val phoneId = "FEDCBA9876543210".toByteArray(Charsets.US_ASCII)

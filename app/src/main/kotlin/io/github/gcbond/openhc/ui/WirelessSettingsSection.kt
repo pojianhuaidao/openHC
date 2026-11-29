@@ -22,7 +22,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import io.github.gcbond.openhc.OpenHcApp
+import io.github.gcbond.openhc.HiCarApp
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.platform.wifi.LocalHotspotRules
 import io.github.gcbond.openhc.settings.CarHotspotAutoReader
@@ -38,7 +38,7 @@ import kotlinx.coroutines.delay
 @Stable
 internal class WirelessSettingsState(context: Context) {
     private val prefs = WirelessPreferences(context)
-    private val controller = (context.applicationContext as? OpenHcApp)?.wireless
+    private val controller = (context.applicationContext as? HiCarApp)?.wireless
 
     var wiredOnly by mutableStateOf(prefs.wiredOnly)
         private set

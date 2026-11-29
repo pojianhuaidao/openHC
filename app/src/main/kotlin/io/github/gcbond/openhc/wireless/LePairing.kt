@@ -14,7 +14,7 @@ package io.github.gcbond.openhc.wireless
 /** 车机蓝牙名称的处理规则。 */
 object LePairingRules {
     /** 临时名称：手机蓝牙列表里认这个。ASCII，11 字节，放得进传统广播（见 [fitsLegacyAdvertising]）。 */
-    const val PAIRING_NAME = "OpenHC-Pair"
+    const val PAIRING_NAME = "HiCar-Pair"
 
     /** 传统广播里设备名最多放得下的字节数（UTF-8）：31 字节减去 Flags 3、16 位服务 UUID 4、名称字段头 2。 */
     const val MAX_NAME_BYTES = 22

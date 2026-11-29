@@ -56,7 +56,7 @@ internal class DesktopApp(private val options: DesktopOptions, private val out: 
 
     /** 返回进程退出码：收到了视频帧为 0，启动失败为 1，会话没出画面为 2。 */
     fun run(): Int {
-        log("OpenHC 桌面调试程序")
+        log("HiCar 桌面调试程序")
         val prepared = try {
             prepare()
         } catch (e: StartupFailure) {
@@ -69,7 +69,7 @@ internal class DesktopApp(private val options: DesktopOptions, private val out: 
 
         // Ctrl-C：先让会话按协议收尾（TEARDOWN 等），再等主线程打完统计。
         val finished = CountDownLatch(1)
-        val exitHook = thread(start = false, name = "openhc-desktop-exit") {
+        val exitHook = thread(start = false, name = "hicar-desktop-exit") {
             if (finished.count > 0L) {
                 log("收到退出信号，正在结束会话")
                 runner.close()
@@ -80,7 +80,7 @@ internal class DesktopApp(private val options: DesktopOptions, private val out: 
 
         runner.start()
         options.durationSeconds?.let { seconds ->
-            thread(isDaemon = true, name = "openhc-desktop-duration") {
+            thread(isDaemon = true, name = "hicar-desktop-duration") {
                 if (!runner.awaitTermination(TimeUnit.SECONDS.toMillis(seconds))) {
                     log("已运行 $seconds 秒（--duration），结束会话")
                     runner.stop()

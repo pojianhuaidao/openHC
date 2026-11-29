@@ -11,7 +11,7 @@ import kotlin.test.assertFailsWith
 /** BLE 广播载荷逐字节核对。车型编号、序列号都是合成值。 */
 class BleAdvertisementTest {
 
-    private val host = HostIdentity(modelId = "ABCDEF", subModelId = "01", brand = "OpenHC", deviceName = "OpenHC Car")
+    private val host = HostIdentity(modelId = "ABCDEF", subModelId = "01", brand = "HiCar", deviceName = "HiCar Car")
 
     @Test
     fun defaultPayloadIsElevenBytesInTagOrder() {
@@ -23,7 +23,7 @@ class BleAdvertisementTest {
 
     @Test
     fun modelIdIsSplitSixPlusTwo() {
-        val other = HostIdentity(modelId = "123456", subModelId = "78", brand = "OpenHC", deviceName = "OpenHC Car")
+        val other = HostIdentity(modelId = "123456", subModelId = "78", brand = "HiCar", deviceName = "HiCar Car")
         val payload = BleAdvertisement.payload(other, sequence = 0)
         assertEquals("010101031234560478" + "1000", payload.toHex())
     }

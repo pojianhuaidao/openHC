@@ -14,7 +14,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import io.github.gcbond.openhc.AppIntents
-import io.github.gcbond.openhc.OpenHcApp
+import io.github.gcbond.openhc.HiCarApp
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.platform.log.Log
 
@@ -40,7 +40,7 @@ class ConnectionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        controller = (application as OpenHcApp).connection
+        controller = (application as HiCarApp).connection
         controller.addHostListener(listener)
         createChannel()
     }
@@ -155,7 +155,7 @@ class ConnectionService : Service() {
     }
 
     private companion object {
-        const val TAG = "OpenHC-Connection"
+        const val TAG = "HiCar-Connection"
         const val CHANNEL_ID = "connection"
         const val NOTIFICATION_ID = 1
     }

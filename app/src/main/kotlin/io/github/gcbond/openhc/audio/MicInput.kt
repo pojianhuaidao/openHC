@@ -26,14 +26,14 @@ internal object MicPermission {
 
 /**
  * 一次连接的车机麦克风入口：接会话的麦克风回调（在协议线程上），手机连上麦克风数据端口时开 [MicCapture]，
- * 按这次协商的格式交声音（PCM 直接交，AAC 先经 [MicAacEncoder] 编码），会话结束或手机拆除时停。日志标签 `OpenHC-Mic`。
+ * 按这次协商的格式交声音（PCM 直接交，AAC 先经 [MicAacEncoder] 编码），会话结束或手机拆除时停。日志标签 `HiCar-Mic`。
  *
  * 开、关采集在自己的单线程上做（开 AudioRecord 要几十毫秒，不能卡协议线程）；采到的每块声音复制一份，经 [attach]
  * 给的投递函数交到协议线程上送出。协议线程处理不过来时（在途超过 [MAX_IN_FLIGHT] 块）丢最新的块、计数，内存有上限。
  */
 internal class MicInput(context: Context, private val attemptId: Int) : MicStreamListener, Closeable {
     private val app: Context = context.applicationContext ?: context
-    private val worker: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "OpenHC-Mic-$attemptId") }
+    private val worker: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "HiCar-Mic-$attemptId") }
 
     /** 投递函数：把一块声音交到协议线程上送出，送完调第二个参数。 */
     @Volatile
@@ -157,7 +157,7 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
     }
 
     private companion object {
-        const val TAG = "OpenHC-Mic"
+        const val TAG = "HiCar-Mic"
 
         /** 在途上限：25 块约 0.5 秒（PCM 20ms 一块）。 */
         const val MAX_IN_FLIGHT = 25

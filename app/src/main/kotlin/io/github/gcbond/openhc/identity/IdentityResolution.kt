@@ -22,7 +22,7 @@ sealed class StoredText {
 }
 
 object IdentityResolution {
-    /** 安装包里那份（仓库里固定的 `openhc-identity.json`）：能用、没有、或者不能用。 */
+    /** 安装包里那份（仓库里固定的 `hicar-identity.json`）：能用、没有、或者不能用。 */
     fun resolve(bundled: StoredText): IdentityLoader.Result = when (bundled) {
         is StoredText.Present -> parse(bundled.text)
         is StoredText.Unreadable -> IdentityLoader.Result.Invalid(bundled.reason)

@@ -12,7 +12,7 @@ class IdentityAssetsTest {
     private val sample = """
         {
           "format": 1,
-          "host": { "modelId": "abcdef", "subModelId": "01", "brand": "OpenHC", "deviceName": "OpenHC Car" },
+          "host": { "modelId": "abcdef", "subModelId": "01", "brand": "HiCar", "deviceName": "HiCar Car" },
           "nearbyKeys": { "rootKey": "AAECAwQFBgc=", "constA": "CAkKCwwNDg8=", "constB": "EBESExQVFhc=" },
           "authService": { "packageName": "org.example.auth", "serviceType": "EXAMPLE", "envelopeVersion": "X_0@00000000000000" }
         }
@@ -24,7 +24,7 @@ class IdentityAssetsTest {
         assertEquals("ABCDEF", assets.host.modelId)
         assertEquals("01", assets.host.subModelId)
         assertEquals("ABCDEF01", assets.host.fullModel)
-        assertEquals("OpenHC Car", assets.host.deviceName)
+        assertEquals("HiCar Car", assets.host.deviceName)
         assertContentEquals(ByteArray(8) { it.toByte() }, assets.nearbyKeys.rootKey)
         assertContentEquals(ByteArray(8) { (it + 8).toByte() }, assets.nearbyKeys.constA)
         assertContentEquals(ByteArray(8) { (it + 16).toByte() }, assets.nearbyKeys.constB)
@@ -51,7 +51,7 @@ class IdentityAssetsTest {
             sample.replace("\"format\": 1", "\"format\": 2"),
             sample.replace("\"abcdef\"", "\"abcde\""),
             sample.replace("\"01\"", "\"1\""),
-            sample.replace("\"OpenHC\"", "\"  \""),
+            sample.replace("\"HiCar\"", "\"  \""),
             sample.replace("\"EBESExQVFhc=\"", "\"CAkK\""),
             // 三段都短于 5 字节
             sample.replace("\"AAECAwQFBgc=\"", "\"AAECAw==\"").replace("\"CAkKCwwNDg8=\"", "\"BAUGBw==\"").replace("\"EBESExQVFhc=\"", "\"CAkKCw==\""),

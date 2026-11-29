@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -62,6 +63,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -99,19 +101,15 @@ internal fun PageTitle(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** 首页左上角的应用标记：蓝底圆角方块里「HC」。 */
+/** 首页左上角的应用标记：黑色 HiCar 图标（与桌面图标同一图形）。 */
 @Composable
 internal fun AppMark(modifier: Modifier = Modifier) {
     val compact = LocalCompact.current
-    Box(
-        modifier
-            .size(if (compact) 36.dp else 42.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Palette.On),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text("HC", style = TextStyle(fontSize = if (compact) 14.sp else 16.sp, fontWeight = FontWeight.Bold), color = Palette.OnAccent)
-    }
+    Image(
+        painter = painterResource(R.drawable.ic_hicar_mark),
+        contentDescription = null,
+        modifier = modifier.size(if (compact) 36.dp else 42.dp),
+    )
 }
 
 /** 顶栏的「设置」「返回」：图标加字的圆角按钮。 */

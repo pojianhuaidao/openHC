@@ -293,7 +293,7 @@ class VideoDecoder @JvmOverloads constructor(
     var lastStats: VideoStats? = null
         private set
 
-    private val thread = HandlerThread("OpenHC-VideoDecoder").also { it.start() }
+    private val thread = HandlerThread("HiCar-VideoDecoder").also { it.start() }
     private val handler = Handler(thread.looper)
     private val codecCallback = CodecCallback()
     private val renderListener = MediaCodec.OnFrameRenderedListener { c, _, _ ->
@@ -1225,7 +1225,7 @@ class VideoDecoder @JvmOverloads constructor(
     private fun now(): Long = SystemClock.elapsedRealtime()
 
     private companion object {
-        const val TAG = "OpenHC-Video"
+        const val TAG = "HiCar-Video"
 
         const val TIER_FULL = 0
         const val TIER_STANDARD = 1

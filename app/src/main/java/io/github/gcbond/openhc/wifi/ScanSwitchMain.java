@@ -7,8 +7,8 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 
 /**
- * 车机 WiFi「自动连网」开关的命令行入口。由 OpenHC 经车机本机的网络 ADB、以 shell 身份运行：
- * {@code CLASSPATH=<OpenHC 安装包> app_process /system/bin io.github.gcbond.openhc.wifi.ScanSwitchMain pause|restore|check}。
+ * 车机 WiFi「自动连网」开关的命令行入口。由 HiCar 经车机本机的网络 ADB、以 shell 身份运行：
+ * {@code CLASSPATH=<HiCar 安装包> app_process /system/bin io.github.gcbond.openhc.wifi.ScanSwitchMain pause|restore|check}。
  * 普通应用调不了这个开关，shell 身份有权限（安卓 7.1～10 查 CONNECTIVITY_INTERNAL，11 起查 NETWORK_SETTINGS）。
  *
  * <p>关掉自动连网后，系统不再为找网络而定时扫描 WiFi；直连投屏时车机 WiFi 开着却没连任何网络，系统会不停地扫，
@@ -16,12 +16,12 @@ import java.lang.reflect.Method;
  * {@code enableWifiConnectivityManager(boolean)}，安卓 11 起是 {@code allowAutojoinGlobal(boolean, ...)}
  * （14 起多两个参数）。按名字和参数形状找方法，不依赖接口编号（有的车机系统改过编号）。
  *
- * <p>check 只找接口、不改动，打开设置时用来确认整条路走得通。输出一行：{@code OPENHC_SCAN_SWITCH|结果|方法}。
+ * <p>check 只找接口、不改动，打开设置时用来确认整条路走得通。输出一行：{@code HICAR_SCAN_SWITCH|结果|方法}。
  * 结果：DONE（调用成功）、READY（check：接口在）、UNSUPPORTED（这台系统没有这个接口）、DENIED（系统拒绝了调用方）、
  * FAILED（其他错误）。10 秒内没完成就自行退出，不留有权限的进程。
  */
 public final class ScanSwitchMain {
-    public static final String HEADER = "OPENHC_SCAN_SWITCH";
+    public static final String HEADER = "HICAR_SCAN_SWITCH";
     public static final String PAUSE = "pause";
     public static final String RESTORE = "restore";
     public static final String CHECK = "check";
@@ -45,7 +45,7 @@ public final class ScanSwitchMain {
                 }
                 System.exit(2);
             }
-        }, "openhc-scan-switch-deadline");
+        }, "hicar-scan-switch-deadline");
         deadline.setDaemon(true);
         deadline.start();
 

@@ -112,6 +112,6 @@ internal class WirelessStartFlow(
         ContextCompat.checkSelfPermission(activity, permission) == PackageManager.PERMISSION_GRANTED
 
     private companion object {
-        const val TAG = "OpenHC-Wireless"
+        const val TAG = "HiCar-Wireless"
     }
 }

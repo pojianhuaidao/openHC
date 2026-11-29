@@ -20,7 +20,7 @@
     <string name="settings_usb_auto_summary">插上手机直接连，不用每次点「确定」</string>
     <string name="settings_wireless_restore_summary">连接结束后把车机 WiFi 打开</string>
 
-    <string name="settings_boot_summary">车机开机或点火时打开 OpenHC</string>
+    <string name="settings_boot_summary">车机开机或点火时打开 HiCar</string>
     <string name="settings_wireless_connect_on_bt_summary">上车后自动连上用过的手机</string>
     <string name="settings_boot_silent_summary">开机不显示首页，连上手机才出画面</string>
 

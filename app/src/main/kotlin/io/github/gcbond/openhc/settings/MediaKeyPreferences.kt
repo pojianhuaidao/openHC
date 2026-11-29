@@ -16,7 +16,7 @@ class MediaKeyPreferences(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_ENABLED, value) }
 
     private companion object {
-        const val FILE = "openhc-media-keys"
+        const val FILE = "hicar-media-keys"
         const val KEY_ENABLED = "enabled"
     }
 }

@@ -11,21 +11,21 @@ val localProperties = Properties().apply {
     if (file.isFile) file.inputStream().use { load(it) }
 }
 
-// 发布签名：密钥不进仓库。环境变量 OPENHC_SIGNING 或 local.properties 里的 openhc.signing 指向一份配置文件
+// 发布签名：密钥不进仓库。环境变量 HICAR_SIGNING 或 local.properties 里的 hicar.signing 指向一份配置文件
 // （storeFile、storePassword、keyAlias、keyPassword）；都没有时正式包不签名，调试包照常用调试密钥。
 val signingProperties: Properties? = (
-    providers.environmentVariable("OPENHC_SIGNING").orNull
-        ?: localProperties.getProperty("openhc.signing")
+    providers.environmentVariable("HICAR_SIGNING").orNull
+        ?: localProperties.getProperty("hicar.signing")
     )
     ?.takeIf { it.isNotBlank() }
     ?.let { path -> Properties().apply { file(path).inputStream().use { load(it) } } }
 
-// 连接参数（openhc-identity.json，格式见 docs/identity.example.json）：不进仓库，构建时从本机目录打进 assets。
-// 环境变量 OPENHC_IDENTITY_DIR 优先，其次 local.properties 的 openhc.identity.dir；都没有就不打包，装上后首页提示缺少。
-val identityFileName = "openhc-identity.json"
+// 连接参数（hicar-identity.json，格式见 docs/identity.example.json）：不进仓库，构建时从本机目录打进 assets。
+// 环境变量 HICAR_IDENTITY_DIR 优先，其次 local.properties 的 hicar.identity.dir；都没有就不打包，装上后首页提示缺少。
+val identityFileName = "hicar-identity.json"
 val identityDir: File? = (
-    providers.environmentVariable("OPENHC_IDENTITY_DIR").orNull
-        ?: localProperties.getProperty("openhc.identity.dir")
+    providers.environmentVariable("HICAR_IDENTITY_DIR").orNull
+        ?: localProperties.getProperty("hicar.identity.dir")
     )
     ?.takeIf { it.isNotBlank() }
     ?.let { file(it) }
@@ -56,12 +56,12 @@ android {
     }
 
     signingConfigs {
-        // 固定调试签名：CI 用 secret 里的 keystore 落到 runner 上，路径由 OPENHC_DEBUG_KEYSTORE 给出。
+        // 固定调试签名：CI 用 secret 里的 keystore 落到 runner 上，路径由 HICAR_DEBUG_KEYSTORE 给出。
         // 显式绑定而不依赖 AGP 去猜 ~/.android/debug.keystore，否则每次 runner 换一个随机密钥，
         // 签名指纹每次都变，设备上已有的包就只能卸载重装。
         val fixedDebugKeystore = (
-            providers.environmentVariable("OPENHC_DEBUG_KEYSTORE").orNull
-                ?: localProperties.getProperty("openhc.debug.keystore")
+            providers.environmentVariable("HICAR_DEBUG_KEYSTORE").orNull
+                ?: localProperties.getProperty("hicar.debug.keystore")
             )?.takeIf { it.isNotBlank() }?.let { file(it) }
         fixedDebugKeystore?.takeIf { it.isFile }?.let { keystore ->
             create("fixedDebug") {

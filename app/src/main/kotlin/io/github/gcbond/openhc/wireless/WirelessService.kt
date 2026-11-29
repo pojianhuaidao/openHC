@@ -14,7 +14,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import io.github.gcbond.openhc.AppIntents
-import io.github.gcbond.openhc.OpenHcApp
+import io.github.gcbond.openhc.HiCarApp
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.platform.log.Log
 
@@ -37,7 +37,7 @@ class WirelessService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        controller = (application as OpenHcApp).wireless
+        controller = (application as HiCarApp).wireless
         controller.addHostListener(listener)
         createChannel()
     }
@@ -151,7 +151,7 @@ class WirelessService : Service() {
     }
 
     private companion object {
-        const val TAG = "OpenHC-Wireless"
+        const val TAG = "HiCar-Wireless"
 
         /** 与有线共用一个通知渠道（同一类通知）。 */
         const val CHANNEL_ID = "connection"

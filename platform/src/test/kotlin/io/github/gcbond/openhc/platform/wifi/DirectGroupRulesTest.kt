@@ -47,7 +47,7 @@ class DirectGroupRulesTest {
         val random = Random(42)
         repeat(50) {
             val name = DirectGroupRules.networkName(random)
-            assertTrue(Regex("DIRECT-[A-Za-z0-9]{2}-OpenHC").matches(name), name)
+            assertTrue(Regex("DIRECT-[A-Za-z0-9]{2}-HiCar").matches(name), name)
             assertTrue(name.toByteArray().size <= 32)
             val pass = DirectGroupRules.passphrase(random)
             assertEquals(16, pass.length)

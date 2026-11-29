@@ -7,7 +7,7 @@ plugins {
 
 application {
     mainClass.set("io.github.gcbond.openhc.tools.desktop.MainKt")
-    applicationName = "openhc-desktop"
+    applicationName = "hicar-desktop"
 }
 
 dependencies {

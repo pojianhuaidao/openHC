@@ -8,7 +8,7 @@ import android.os.Looper
 import android.util.Log
 import android.widget.TextView
 import androidx.activity.ComponentActivity
-import io.github.gcbond.openhc.OpenHcApp
+import io.github.gcbond.openhc.HiCarApp
 
 /**
  * 仅调试构建：让无线调度马上走一次车机主动回连（和手机蓝牙连上车机时走的是同一条路，[io.github.gcbond.openhc.wireless.WirelessController.reconnectPhone]），
@@ -36,8 +36,8 @@ class ReconnectNowActivity : ComponentActivity() {
             return
         }
         val dial: () -> Unit = {
-            show("请无线调度拨手机 ${mac.take(8)}…（之后看首页和日志 OpenHC-Wireless）")
-            (application as OpenHcApp).wireless.reconnectPhone(mac, "调试入口")
+            show("请无线调度拨手机 ${mac.take(8)}…（之后看首页和日志 HiCar-Wireless）")
+            (application as HiCarApp).wireless.reconnectPhone(mac, "调试入口")
             main.postDelayed({ finish() }, 1_500)
             Unit
         }
@@ -66,6 +66,6 @@ class ReconnectNowActivity : ComponentActivity() {
     }
 
     private companion object {
-        const val TAG = "OpenHC-ReconnectNow"
+        const val TAG = "HiCar-ReconnectNow"
     }
 }

@@ -353,8 +353,8 @@ internal class WirelessPlatformExecutor(
 
     companion object {
         /** SDP 里登记的服务名，手机不看名字。 */
-        const val CONTROL_SERVICE_NAME = "OpenHC"
-        const val AUTH_SERVICE_NAME = "OpenHC-Auth"
+        const val CONTROL_SERVICE_NAME = "HiCar"
+        const val AUTH_SERVICE_NAME = "HiCar-Auth"
 
         private val RFCOMM_CHANNELS = 1..30
     }

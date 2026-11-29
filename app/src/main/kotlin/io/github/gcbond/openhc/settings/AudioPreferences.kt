@@ -142,7 +142,7 @@ class AudioPreferences(context: Context) {
         /** 记录的读改写在协议线程和界面线程上都会发生。 */
         private val LOCK = Any()
 
-        private const val FILE = "openhc-audio"
+        private const val FILE = "hicar-audio"
         private const val KEY_ENABLED = "enabled"
         private const val KEY_CODEC = "debug_codec"
         private const val KEY_TRANSPORT = "debug_transport"

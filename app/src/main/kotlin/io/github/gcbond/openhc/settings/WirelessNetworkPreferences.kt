@@ -19,7 +19,7 @@ class WirelessNetworkPreferences(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_RESTORE_WIFI, value) }
 
     private companion object {
-        const val FILE = "openhc-wireless-network"
+        const val FILE = "hicar-wireless-network"
         const val KEY_RESTORE_WIFI = "restore_wifi_on_exit"
     }
 }

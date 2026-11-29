@@ -29,7 +29,7 @@ class RfcommClient(
     private val remoteAddress: String,
     private val uuid: UUID,
     private val events: Events,
-    private val threadName: String = "OpenHC-RfcommClient",
+    private val threadName: String = "HiCar-RfcommClient",
     private val channel: Int? = null,
 ) : RfcommEndpoint {
 

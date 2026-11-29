@@ -86,7 +86,7 @@ class ConnectionController(context: Context) {
 
     private val app: Context = context.applicationContext ?: context
     private val settings = AppSettings(app)
-    private val worker = HandlerThread("OpenHC-Connection").also { it.start() }
+    private val worker = HandlerThread("HiCar-Connection").also { it.start() }
     private val handler = Handler(worker.looper)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val usbManager = app.getSystemService(Context.USB_SERVICE) as? UsbManager
@@ -421,7 +421,7 @@ class ConnectionController(context: Context) {
         val runner: SocketRunner = SocketRunner(
             session,
             { event -> onProtocolEvent(this, event) },
-            SocketRunner.Options(threadName = "OpenHC-Session-$id", log = { Log.i(TAG_SESSION, "[$id] $it") }),
+            SocketRunner.Options(threadName = "HiCar-Session-$id", log = { Log.i(TAG_SESSION, "[$id] $it") }),
         )
 
         init {
@@ -614,7 +614,7 @@ class ConnectionController(context: Context) {
 
     /** 执行器意外退出（不会有 Ended 事件）时也要能收尾：另开一个线程等它结束。 */
     private fun watchTermination(current: Attempt) {
-        thread(name = "OpenHC-SessionWatch-${current.id}", isDaemon = true) {
+        thread(name = "HiCar-SessionWatch-${current.id}", isDaemon = true) {
             try {
                 while (!current.runner.awaitTermination(WATCH_SLICE_MS)) {
                     // 一直等到执行器结束。
@@ -817,15 +817,15 @@ class ConnectionController(context: Context) {
     }
 
     companion object {
-        private const val TAG = "OpenHC-Connection"
-        private const val TAG_SESSION = "OpenHC-Session"
+        private const val TAG = "HiCar-Connection"
+        private const val TAG_SESSION = "HiCar-Session"
 
         /** 车机在 USB 网卡上的地址：carInfo 里这个字段定长 14 个字符，取 192.168.66.x 里正好 14 个字符的一个。 */
         const val CAR_IP = "192.168.66.150"
         private val CAR_ADDRESS =
             InetAddress.getByAddress(CAR_IP.split('.').map { it.toInt().toByte() }.toByteArray()) as Inet4Address
 
-        private const val VPN_SESSION_NAME = "OpenHC"
+        private const val VPN_SESSION_NAME = "HiCar"
         private const val TRUST_DIR = "trust"
 
         /** 执行器收尾后再等这么久才停有线链路，让 TEARDOWN 等最后几个包经 USB 发出去。 */

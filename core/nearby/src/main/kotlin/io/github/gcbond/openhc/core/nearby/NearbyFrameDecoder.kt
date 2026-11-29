@@ -10,7 +10,7 @@ import io.github.gcbond.openhc.core.common.codec.ReceiveBuffer
  * 出错时的处理与车机端一致：首字节不是 0x7F、CRC 不符、结构非法时，**清空整个缓冲**
  * 再抛 [MalformedMessageException]，连接不断，后面的新数据重新开始拆。
  *
- * 另有两条 OpenHC 自定的防护：载荷长度超过 [maxPayload]、标志段的值超过
+ * 另有两条 HiCar 自定的防护：载荷长度超过 [maxPayload]、标志段的值超过
  * [MAX_FLAG_VALUE] 字节时当作非法，防止对端用一个巨大的长度让我们无限攒缓冲。
  */
 internal class NearbyFrameDecoder(private val maxPayload: Int = DEFAULT_MAX_PAYLOAD) {

@@ -71,8 +71,8 @@ class AdbProtocolTest {
     @Test
     fun publicKeyUsesTheAdbdLayout() {
         val pub = keys.public as RSAPublicKey
-        val text = String(AdbAuth.publicKey(pub, "openhc@car"), Charsets.UTF_8)
-        assertTrue(text.endsWith(" openhc@car\u0000"), text.takeLast(20))
+        val text = String(AdbAuth.publicKey(pub, "hicar@car"), Charsets.UTF_8)
+        assertTrue(text.endsWith(" hicar@car\u0000"), text.takeLast(20))
         val struct = java.util.Base64.getDecoder().decode(text.substringBefore(' '))
         assertEquals(4 + 4 + 256 + 256 + 4, struct.size)
         assertEquals(64, AdbMessage.getLe(struct, 0))
@@ -97,7 +97,7 @@ class AdbProtocolTest {
             AdbMessage(AdbMessage.CLSE, 55, 1),
         )
         val sent = ByteArrayOutputStream()
-        val client = AdbClient(adbd, sent, keys, "openhc@car")
+        val client = AdbClient(adbd, sent, keys, "hicar@car")
         assertEquals(AdbClient.Access.READY, client.connect(mayAsk = false))
         assertEquals("hello world", client.shell("echo"))
         val out = parseAll(sent.toByteArray())

@@ -31,8 +31,8 @@ import java.util.Locale
  * 「导出诊断日志」：开头一段摘要（版本、系统、车机型号、关键设置、缺的权限，不含地址和密钥），接着上次崩溃的记录和
  * [LogRecorder] 记下的运行日志，存成一个文本文件，车主报告问题时附上。
  *
- * 存到哪：安卓 10 起经系统的媒体库存进公共的「下载/OpenHC」（不要权限，文件管理里能看到）；
- * 更早的系统写公共下载目录要存储权限，所以存进本应用的外部目录（`Android/data/…/files/OpenHC`），那些系统的文件管理一般也看得到。
+ * 存到哪：安卓 10 起经系统的媒体库存进公共的「下载/HiCar」（不要权限，文件管理里能看到）；
+ * 更早的系统写公共下载目录要存储权限，所以存进本应用的外部目录（`Android/data/…/files/HiCar`），那些系统的文件管理一般也看得到。
  *
  * 阻塞：要读写几 MB 文件，别在界面线程上调。
  */
@@ -121,7 +121,7 @@ internal object DiagnosticsExport {
         val missing = WirelessPermissions.missing(sdk) { app.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
         return listOf(
             "导出时间" to SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(now),
-            "OpenHC" to "${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}，${BuildConfig.BUILD_TYPE}）",
+            "HiCar" to "${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}，${BuildConfig.BUILD_TYPE}）",
             "系统" to "Android ${Build.VERSION.RELEASE}（API $sdk）",
             "车机" to "${Build.MANUFACTURER} / ${Build.BRAND} / ${Build.MODEL}（${Build.DEVICE}，${Build.HARDWARE}）",
             "固件" to Build.DISPLAY,
@@ -145,11 +145,11 @@ internal object DiagnosticsExport {
 
     /**
      * 连接参数有没有打进来：只报结论和字节数，不报内容。
-     * 「缺」说明这份安装包里没有 assets/openhc-identity.json；「不能用」后面跟的原因不含密钥。
+     * 「缺」说明这份安装包里没有 assets/hicar-identity.json；「不能用」后面跟的原因不含密钥。
      */
     private fun identityFact(app: Context): String = when (val loaded = IdentityLoader.load(app)) {
         is IdentityLoader.Result.Loaded -> "已带"
-        IdentityLoader.Result.Missing -> "缺（这份安装包里没有 assets/openhc-identity.json）"
+        IdentityLoader.Result.Missing -> "缺（这份安装包里没有 assets/hicar-identity.json）"
         is IdentityLoader.Result.Invalid -> "不能用（${loaded.reason}）"
     }
 

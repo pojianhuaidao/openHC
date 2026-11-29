@@ -13,8 +13,8 @@ import kotlin.test.assertNotEquals
  * 设备 ID 与蓝牙地址。车型编号、蓝牙地址全是合成值；期望的设备 ID 由另一份独立实现算出。
  */
 class DeviceIdTest {
-    private val host1 = HostIdentity(modelId = "ABCDEF", subModelId = "01", brand = "OpenHC", deviceName = "OpenHC Car")
-    private val host2 = HostIdentity(modelId = "123456", subModelId = "78", brand = "OpenHC", deviceName = "OpenHC Car")
+    private val host1 = HostIdentity(modelId = "ABCDEF", subModelId = "01", brand = "HiCar", deviceName = "HiCar Car")
+    private val host2 = HostIdentity(modelId = "123456", subModelId = "78", brand = "HiCar", deviceName = "HiCar Car")
 
     private val id1 = "CD1C73F369C5FE0B80808D3D0335EAF7D99B2AB9FE15403DC621C166FBADCB6F"
     private val id2 = "8B0B8B908B3F4A710D3E64AC50D1B5888415BCB858ABC4326990A99D0C12410E"

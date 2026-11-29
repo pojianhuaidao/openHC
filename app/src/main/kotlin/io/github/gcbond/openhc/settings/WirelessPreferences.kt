@@ -42,7 +42,7 @@ class WirelessPreferences(context: Context) {
     val usesWifiDirect: Boolean get() = wifiDirect && !carHotspot && wifiDirectSupported
 
     /**
-     * 无线方式选「车机自带热点」（本定制版默认开）：车主先在车机设置里打开车机自带的热点，OpenHC 不开本地热点，
+     * 无线方式选「车机自带热点」（本定制版默认开）：车主先在车机设置里打开车机自带的热点，HiCar 不开本地热点，
      * 用车主填的热点名、密码和频段（[carHotspotSettings]）。和 [wifiDirect] 二选一，设置页保证只开一个。
      *
      * 上游 0.3.0 把这里改成默认关，老用户身上没有这个键，于是落到「车机自己开本地热点」：车机系统热点开着时
@@ -187,7 +187,7 @@ class WirelessPreferences(context: Context) {
         /** 设置页给的几个重新发布间隔（秒）。 */
         val REPUBLISH_CHOICES = intArrayOf(0, 30, 120, 600)
 
-        private const val FILE = "openhc-wireless"
+        private const val FILE = "hicar-wireless"
         private const val KEY_WIRED_ONLY = "wired_only"
         private const val KEY_WIFI_DIRECT = "wifi_direct"
         private const val KEY_CAR_HOTSPOT = "car_hotspot"
@@ -205,7 +205,7 @@ class WirelessPreferences(context: Context) {
 
         /**
          * 系统支持「WiFi 直连」这种无线方式：要按指定频率建组。安卓 10 起有公开接口；安卓 6～9 靠系统内部的设信道接口，
-         * 有的车机不认，建组时会明说（见 WifiDirectGroupOwner）。所以 OpenHC 支持的系统（安卓 6 起）都算支持。
+         * 有的车机不认，建组时会明说（见 WifiDirectGroupOwner）。所以 HiCar 支持的系统（安卓 6 起）都算支持。
          */
         val wifiDirectSupported: Boolean get() = true
         private const val KEY_REPUBLISH_SECONDS = "debug_beacon_republish_seconds"

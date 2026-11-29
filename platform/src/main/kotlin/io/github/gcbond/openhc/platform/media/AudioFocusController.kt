@@ -38,7 +38,7 @@ class AudioFocusController(context: Context, private val listener: Listener) : C
     }
 
     private val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    private val thread = HandlerThread("OpenHC-AudioFocus").also { it.start() }
+    private val thread = HandlerThread("HiCar-AudioFocus").also { it.start() }
     private val handler = Handler(thread.looper)
     private val policy = AudioFocusPolicy(systemDucks = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
 

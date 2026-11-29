@@ -56,7 +56,7 @@ class WifiSetupTest {
         assertTrue(WifiCapability().canUse(2437), "什么都没报：2.4 GHz 照样能用")
     }
 
-    private fun hotspot(ssid: String = "OpenHC-1234", passphrase: String = "12345678") = WifiConnectionInfo(
+    private fun hotspot(ssid: String = "HiCar-1234", passphrase: String = "12345678") = WifiConnectionInfo(
         WifiMode.HOTSPOT, "192.168.88.2", ssid, "0A:1B:2C:3D:4E:5F", passphrase, 5745, 41000, "192.168.88.1",
     )
 
@@ -67,7 +67,7 @@ class WifiSetupTest {
     @Test
     fun connectionInfoFormats() {
         assertEquals(
-            "192.168.88.2##OpenHC-1234\n0a:1b:2c:3d:4e:5f\n12345678\n5745\n1##version:3##41000##149##hicarApIp:192.168.88.1",
+            "192.168.88.2##HiCar-1234\n0a:1b:2c:3d:4e:5f\n12345678\n5745\n1##version:3##41000##149##hicarApIp:192.168.88.1",
             hotspot().encode(),
         )
         assertEquals(
@@ -81,7 +81,7 @@ class WifiSetupTest {
             assertEquals(info.port, back.port)
         }
         // toString 不含网络名和密码。
-        assertFalse(hotspot().toString().contains("OpenHC-1234") || hotspot().toString().contains("12345678"))
+        assertFalse(hotspot().toString().contains("HiCar-1234") || hotspot().toString().contains("12345678"))
     }
 
     @Test
@@ -89,7 +89,7 @@ class WifiSetupTest {
         // 端口后那一段是热点所在信道：2.4 GHz (频率 − 2407) / 5（2484 是 14），5 GHz (频率 − 5000) / 5。
         val expected = mapOf(2412 to 1, 2437 to 6, 2462 to 11, 2472 to 13, 2484 to 14, 5180 to 36, 5745 to 149, 5825 to 165)
         for ((mhz, channel) in expected) {
-            val info = WifiConnectionInfo(WifiMode.HOTSPOT, "192.168.43.2", "OpenHC-Test", "02:12:34:56:78:9A", "abcd1234", mhz, 40100, "192.168.43.1")
+            val info = WifiConnectionInfo(WifiMode.HOTSPOT, "192.168.43.2", "HiCar-Test", "02:12:34:56:78:9A", "abcd1234", mhz, 40100, "192.168.43.1")
             assertEquals(channel, info.hotspotChannel, "$mhz MHz")
             assertTrue(info.encode().endsWith("\n$mhz\n1##version:3##40100##$channel##hicarApIp:192.168.43.1"), info.encode())
             assertEquals(channel, WifiConnectionInfo.parse(info.encode()).hotspotChannel)
@@ -159,12 +159,12 @@ class WifiSetupTest {
         assertFailsWith<IllegalArgumentException> { WifiConnectionInfo.pickPhoneAddress("10.0.0") }
     }
 
-    private val host = HostIdentity(modelId = "ABCDEF", subModelId = "01", brand = "OpenHC", deviceName = "OpenHC Car")
+    private val host = HostIdentity(modelId = "ABCDEF", subModelId = "01", brand = "HiCar", deviceName = "HiCar Car")
 
     @Test
     fun qrCodeFormat() {
         assertEquals(
-            "hicar://car/connect?devicename=OpenHC_Car&mac=0A:1B:2C:3D:4E:5F&moduleid=ABCDEF&submoduleid=01&pin=012345&ability=6",
+            "hicar://car/connect?devicename=HiCar_Car&mac=0A:1B:2C:3D:4E:5F&moduleid=ABCDEF&submoduleid=01&pin=012345&ability=6",
             PairingQrCode.build(host, "0a:1b:2c:3d:4e:5f", "012345", supportsUsb = true),
         )
         assertEquals(

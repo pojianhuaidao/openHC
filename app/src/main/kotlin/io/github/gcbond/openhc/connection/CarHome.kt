@@ -11,15 +11,15 @@ import java.lang.ref.WeakReference
 
 /**
  * 回车机桌面：用户在投屏界面上点「车机」图标时，手机暂停投屏显示服务（[io.github.gcbond.openhc.core.session.SessionEvent.ProjectionPaused]），
- * 车机应该回自己的桌面，连接、声音、方向盘按键照常（之后从桌面点 OpenHC 回到投屏）。有线、无线共用。
+ * 车机应该回自己的桌面，连接、声音、方向盘按键照常（之后从桌面点 HiCar 回到投屏）。有线、无线共用。
  *
- * - 只在 OpenHC 的界面在前台时处理（[attach] / [detach] 由界面在 onResume / onPause 调）；界面不在前台就已经在车机桌面了。
+ * - 只在 HiCar 的界面在前台时处理（[attach] / [detach] 由界面在 onResume / onPause 调）；界面不在前台就已经在车机桌面了。
  * - 启动竞态：刚连上时手机会在服务开始后约 0.7 秒紧跟一次暂停（实车），这时并不是用户点的。设备会话就绪后
  *   [STARTUP_WINDOW_MS] 内的第一次暂停忽略，之后的照常处理。
  * - 回桌面用标准的「主屏幕」意图，从前台界面发出，不受后台启动界面的限制。
  */
 internal object CarHome {
-    private const val TAG = "OpenHC-CarHome"
+    private const val TAG = "HiCar-CarHome"
 
     /** 设备会话就绪后这么久之内的第一次暂停当成启动竞态。 */
     private const val STARTUP_WINDOW_MS = 5_000L
@@ -61,14 +61,14 @@ internal object CarHome {
             startupPauseSeen = true
             val front = activity?.get()
             if (front == null || front.isFinishing) {
-                Log.i(TAG, "（$label）手机暂停投屏（点了「车机」图标）：OpenHC 不在前台，不用处理")
+                Log.i(TAG, "（$label）手机暂停投屏（点了「车机」图标）：HiCar 不在前台，不用处理")
                 return@post
             }
             try {
                 front.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 Log.i(TAG, "（$label）手机暂停投屏（点了「车机」图标）：回车机桌面，连接保持")
             } catch (e: ActivityNotFoundException) {
-                Log.w(TAG, "（$label）回车机桌面失败：找不到桌面（${e.message}），改为把 OpenHC 退到后台")
+                Log.w(TAG, "（$label）回车机桌面失败：找不到桌面（${e.message}），改为把 HiCar 退到后台")
                 front.moveTaskToBack(true)
             }
         }

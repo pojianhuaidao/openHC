@@ -141,7 +141,7 @@ internal object UiType {
  * 主色是开关蓝，「错误」用提醒用的琥珀色，和自己画的控件一致。
  */
 @Composable
-internal fun OpenHcTheme(content: @Composable () -> Unit) {
+internal fun HiCarTheme(content: @Composable () -> Unit) {
     val colors = if (Palette.dark) {
         darkColorScheme(
             primary = Palette.On,

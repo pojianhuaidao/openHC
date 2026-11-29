@@ -46,7 +46,7 @@ internal fun DiagnosticsSettingsSection() {
                                 is DiagnosticsExport.Result.Failed -> app.getString(R.string.settings_diag_failed, result.reason) to true
                             }
                         }
-                    }, "OpenHC-DiagExport").start()
+                    }, "HiCar-DiagExport").start()
                 },
             )
             note?.let { (text, warn) -> RowNote(text, warn) }

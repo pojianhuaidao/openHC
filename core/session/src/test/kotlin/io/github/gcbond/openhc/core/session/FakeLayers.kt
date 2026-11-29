@@ -30,7 +30,7 @@ internal object Synthetic {
     val KEY = ByteArray(16) { it.toByte() }
 
     val IDENTITY = IdentityAssets(
-        host = HostIdentity("ABCDEF", "01", "OpenHC 测试", "测试车机"),
+        host = HostIdentity("ABCDEF", "01", "HiCar 测试", "测试车机"),
         nearbyKeys = NearbyKeyMaterial(ByteArray(16) { 1 }, ByteArray(16) { 2 }, ByteArray(16) { 3 }),
         authService = AuthServiceIdentity("org.example.auth", "EXAMPLE"),
         authEnvelopeVersion = ENVELOPE_VERSION,

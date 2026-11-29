@@ -15,7 +15,7 @@ import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import androidx.core.content.edit
-import io.github.gcbond.openhc.OpenHcApp
+import io.github.gcbond.openhc.HiCarApp
 import io.github.gcbond.openhc.UiVisibility
 import io.github.gcbond.openhc.platform.bluetooth.BluetoothStatus
 import io.github.gcbond.openhc.platform.bluetooth.LePairingPeripheral
@@ -36,7 +36,7 @@ import java.lang.ref.WeakReference
  * 本应用的界面离开前台超过 [AWAY_LIMIT_MS] 就自动关掉（[LePairingStage.EXPIRED]），免得车主忘了关、名称一直是临时的。
  * 不在离开的那一刻就关：有的车机把系统的配对确认做成全屏页面，弹出来时本应用也算离开了前台。
  *
- * 全部方法在主线程上调用；平台回调先投回主线程。日志标签 `OpenHC-LePair`，地址打码。
+ * 全部方法在主线程上调用；平台回调先投回主线程。日志标签 `HiCar-LePair`，地址打码。
  */
 internal class LePairingSession(context: Context) {
 
@@ -52,13 +52,13 @@ internal class LePairingSession(context: Context) {
     private var receiverRegistered = false
     private var entranceOpen = false
 
-    /** 车机原来的蓝牙名称（只读记录，OpenHC 不改名，结束也不改回去）。 */
+    /** 车机原来的蓝牙名称（只读记录，HiCar 不改名，结束也不改回去）。 */
     private var original: String? = null
     private var started = false
     private var closed = false
     private var nameWait: Runnable? = null
     private val expire = Runnable { onAwayTooLong() }
-    private val visibility: UiVisibility? = (app as? OpenHcApp)?.uiVisibility
+    private val visibility: UiVisibility? = (app as? HiCarApp)?.uiVisibility
     private val visibilityListener = UiVisibility.Listener { visible -> onUiVisibilityChanged(visible) }
 
     /** 开入口。只做一次；结果看 [status]。 */
@@ -266,7 +266,7 @@ internal class LePairingSession(context: Context) {
         }
         original = null
         if (LePairingNames.active === this) LePairingNames.active = null
-        // OpenHC 不改车机原来的蓝牙名称，所以结束的时候没有任何名称要改回去。
+        // HiCar 不改车机原来的蓝牙名称，所以结束的时候没有任何名称要改回去。
     }
 
     private fun onUiVisibilityChanged(visible: Boolean) {
@@ -289,7 +289,7 @@ internal class LePairingSession(context: Context) {
     }
 
     companion object {
-        private const val TAG = "OpenHC-LePair"
+        private const val TAG = "HiCar-LePair"
 
         /** 改名后最多等多久看它生效。 */
         const val NAME_WAIT_MS = 2_000L
@@ -303,13 +303,13 @@ internal class LePairingSession(context: Context) {
 /**
  * 车机蓝牙名称的只读读取（单独一个 SharedPreferences 文件只用来清掉旧版本留下的改名记录）。
  *
- * OpenHC 不改车机原来的蓝牙名称：名称是车主在手机蓝牙列表里认车机的依据，临时改名一旦没改回去
+ * HiCar 不改车机原来的蓝牙名称：名称是车主在手机蓝牙列表里认车机的依据，临时改名一旦没改回去
  * （进程被杀、车机断电、蓝牙关着）就一直挂着。所以这里只有 [readName] 会碰蓝牙，
  * [restoreIfNeeded] 只把旧版本留下的记录删掉，不做任何改名。
  */
 internal object LePairingNames {
-    private const val TAG = "OpenHC-LePair"
-    private const val FILE = "openhc-le-pairing"
+    private const val TAG = "HiCar-LePair"
+    private const val FILE = "hicar-le-pairing"
     private const val KEY_ORIGINAL = "original_name"
 
     @Volatile
@@ -340,7 +340,7 @@ internal object LePairingNames {
      */
     fun restoreIfNeeded(context: Context, why: String): Boolean {
         if (saved(context) == null) return true
-        Log.i(TAG, "$why：OpenHC 不改车机蓝牙名称，清掉旧版本留下的改名记录")
+        Log.i(TAG, "$why：HiCar 不改车机蓝牙名称，清掉旧版本留下的改名记录")
         forget(context)
         return true
     }

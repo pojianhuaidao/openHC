@@ -18,8 +18,8 @@ internal object IdentityFixtures {
     fun json(
         modelId: String = "ABCDEF",
         subModelId: String = "01",
-        brand: String = "OpenHC",
-        deviceName: String = "OpenHC Car",
+        brand: String = "HiCar",
+        deviceName: String = "HiCar Car",
         root: ByteArray = ROOT,
         constA: ByteArray = CONST_A,
         constB: ByteArray = CONST_B,
@@ -31,8 +31,8 @@ internal object IdentityFixtures {
     fun assets(
         modelId: String = "ABCDEF",
         subModelId: String = "01",
-        brand: String = "OpenHC",
-        deviceName: String = "OpenHC Car",
+        brand: String = "HiCar",
+        deviceName: String = "HiCar Car",
         root: ByteArray = ROOT,
         packageName: String = PACKAGE,
         serviceType: String = SERVICE,

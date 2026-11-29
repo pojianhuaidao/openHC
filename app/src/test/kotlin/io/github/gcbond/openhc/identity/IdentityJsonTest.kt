@@ -22,7 +22,7 @@ class IdentityJsonTest {
         assertEquals(assets.host, again.host)
         assertContentEquals(ROOT, again.nearbyKeys.rootKey)
         // 和文档里的示例同一个结构，便于车主对照。
-        val example = """{"format":1,"host":{"modelId":"000000","subModelId":"00","brand":"OpenHC","deviceName":"OpenHC"},""" +
+        val example = """{"format":1,"host":{"modelId":"000000","subModelId":"00","brand":"HiCar","deviceName":"HiCar"},""" +
             """"nearbyKeys":{"rootKey":"AAAAAAAAAAAAAAAAAAAAAA==","constA":"AAAAAAAAAAAAAAAAAAAAAA==","constB":"AAAAAAAAAAAAAAAAAAAAAA=="},""" +
             """"authService":{"packageName":"org.example.auth","serviceType":"EXAMPLE","envelopeVersion":"X_0@00000000000000"}}"""
         assertEquals(IdentityJson.encode(IdentityAssets.parse(example)), IdentityJson.encode(IdentityJson.parseText(example)))

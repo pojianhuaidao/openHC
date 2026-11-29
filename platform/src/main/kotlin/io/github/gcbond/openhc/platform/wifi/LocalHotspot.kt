@@ -76,11 +76,11 @@ interface LocalHotspotHandle {
 class LocalHotspotOwner private constructor(context: Context) {
     /** 安卓 7.0 以前用界面 Context 取 WifiManager 会泄漏，统一从应用 Context 取；本对象不另外持有 Context。 */
     private val wifi: WifiManager? = (context.applicationContext ?: context).getSystemService(Context.WIFI_SERVICE) as? WifiManager
-    private val thread = HandlerThread("OpenHC-Hotspot").also { it.start() }
+    private val thread = HandlerThread("HiCar-Hotspot").also { it.start() }
     private val handler = Handler(thread.looper)
 
     /** 看申请热点的系统调用有没有卡住：卡住时工作线程动不了，只能在另一条线程上看。 */
-    private val watchThread = HandlerThread("OpenHC-HotspotWatch").also { it.start() }
+    private val watchThread = HandlerThread("HiCar-HotspotWatch").also { it.start() }
     private val watchHandler = Handler(watchThread.looper)
 
     /** 安卓 13 起尝试读系统回报的热点实际频率和 BSSID（读不到就推测）；回报在工作线程上交付。 */

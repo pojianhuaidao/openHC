@@ -19,7 +19,7 @@ class ScanPausePreferences(context: Context) : PendingJournal {
         set(value) = prefs.edit(commit = true) { putBoolean(KEY_PENDING, value) }
 
     private companion object {
-        const val FILE = "openhc-scan-pause"
+        const val FILE = "hicar-scan-pause"
         const val KEY_ENABLED = "enabled"
         const val KEY_PENDING = "pending"
     }
@@ -31,7 +31,7 @@ internal fun createScanPause(context: Context): ScanPause {
         runner = LocalAdbRunner(context, ScanSwitchCommand.helper, "ScanPause"),
         journal = prefs,
         enabled = { prefs.enabled },
-        worker = ExecutorWorker("openhc-scan-pause"),
+        worker = ExecutorWorker("hicar-scan-pause"),
         log = { Log.i("ScanPause", it) },
     )
 }

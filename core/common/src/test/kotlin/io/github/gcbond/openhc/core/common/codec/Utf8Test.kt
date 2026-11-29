@@ -11,7 +11,7 @@ class Utf8Test {
     @Test
     fun decodesValidText() {
         assertEquals("", Utf8.decodeStrict(ByteArray(0)))
-        assertEquals("OpenHC", Utf8.decodeStrict("OpenHC".toByteArray(Charsets.US_ASCII)))
+        assertEquals("HiCar", Utf8.decodeStrict("HiCar".toByteArray(Charsets.US_ASCII)))
         assertEquals("测试", Utf8.decodeStrict("测试".toByteArray(Charsets.UTF_8)))
         // 四字节字符（U+1F600）变成一对代理项。
         assertEquals("😀", Utf8.decodeStrict("f09f9880".hexToBytes()))

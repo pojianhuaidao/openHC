@@ -130,7 +130,7 @@ class AudioPlayer(
     @Volatile
     private var closed = false
 
-    private val thread = Thread({ run() }, "OpenHC-AudioPlayer-${usage.name.lowercase()}")
+    private val thread = Thread({ run() }, "HiCar-AudioPlayer-${usage.name.lowercase()}")
 
     /** 调用方要的音量（0～1），播放线程发现变了就设到音轨上。 */
     @Volatile

@@ -11,8 +11,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 车机系统热点开关的命令行入口。由 OpenHC 经车机本机的网络 ADB、以 shell 身份运行：
- * {@code CLASSPATH=<OpenHC 安装包> app_process /system/bin io.github.gcbond.openhc.wifi.HotspotSwitchMain start|stop|check}。
+ * 车机系统热点开关的命令行入口。由 HiCar 经车机本机的网络 ADB、以 shell 身份运行：
+ * {@code CLASSPATH=<HiCar 安装包> app_process /system/bin io.github.gcbond.openhc.wifi.HotspotSwitchMain start|stop|check}。
  * 普通应用开不了系统热点；shell 身份有共享网络要查的权限。
  *
  * <p>开热点走系统的「WiFi 共享网络」（tethering 类型 0），用的是车机设置里保存的热点名称、密码和频段，不改热点设置。
@@ -24,12 +24,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  * （网卡地址那时已经配好，调用方马上就能认出热点网卡）。stop：请求关掉（没开着时系统什么都不做）。check 只找接口、不改动。
  * 不读、不打印热点名称和密码。
  *
- * <p>输出一行：{@code OPENHC_HOTSPOT_SWITCH|结果|说明}。结果：DONE、ALREADY_ON、READY（check：接口都在）、
+ * <p>输出一行：{@code HICAR_HOTSPOT_SWITCH|结果|说明}。结果：DONE、ALREADY_ON、READY（check：接口都在）、
  * UNSUPPORTED（这台系统没有这些接口）、DENIED（系统拒绝了调用方）、FAILED（其他错误、没开成）。
  * 10 秒内没完成就自行退出，不留有权限的进程。
  */
 public final class HotspotSwitchMain {
-    public static final String HEADER = "OPENHC_HOTSPOT_SWITCH";
+    public static final String HEADER = "HICAR_HOTSPOT_SWITCH";
     public static final String START = "start";
     public static final String STOP = "stop";
     public static final String CHECK = "check";
@@ -62,7 +62,7 @@ public final class HotspotSwitchMain {
                 }
                 System.exit(2);
             }
-        }, "openhc-hotspot-switch-deadline");
+        }, "hicar-hotspot-switch-deadline");
         deadline.setDaemon(true);
         deadline.start();
 

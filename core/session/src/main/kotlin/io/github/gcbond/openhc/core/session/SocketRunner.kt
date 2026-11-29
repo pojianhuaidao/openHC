@@ -52,7 +52,7 @@ class SocketRunner(
         /** [close] 等会话正常收尾的时间，以及收尾后等各线程退出的时间（毫秒）。 */
         val stopGraceMillis: Long = 3_000,
         /** 线程名前缀。 */
-        val threadName: String = "openhc-session",
+        val threadName: String = "hicar-session",
         /** 执行器自己的诊断日志（不含收发的内容）。 */
         val log: (String) -> Unit = {},
     ) {

@@ -27,7 +27,7 @@ internal object Synthetic {
     const val LOCAL_IP = "192.0.2.10"
     const val PHONE_IP = "192.0.2.20"
 
-    fun host(name: String = "测试车机 Ünï") = HostIdentity("ABCDEF", "01", "OpenHC", name)
+    fun host(name: String = "测试车机 Ünï") = HostIdentity("ABCDEF", "01", "HiCar", name)
 
     val DISPLAY = DmsdpConfig.Display(
         width = 1920, height = 720, density = 1.5, dpi = 240, fps = 30,

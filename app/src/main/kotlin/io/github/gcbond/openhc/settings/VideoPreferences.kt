@@ -22,7 +22,7 @@ class VideoPreferences(context: Context) {
     fun decoderOptions(): VideoDecoder.Options = VideoDecoder.Options(framePacing = framePacing)
 
     private companion object {
-        const val FILE = "openhc-video"
+        const val FILE = "hicar-video"
         const val KEY_FRAME_PACING = "debug_frame_pacing"
     }
 }

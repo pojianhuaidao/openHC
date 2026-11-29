@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
 /** 二维码编码：编出来的码再解回来，内容原样（不做 URL 编码），四周留了静区。测试数据是合成值。 */
 class QrCodesTest {
 
-    private val link = "hicar://car/connect?devicename=OpenHC-Test&mac=0A:1B:2C:3D:4E:5F&moduleid=000000&submoduleid=00&pin=013579&ability=6"
+    private val link = "hicar://car/connect?devicename=HiCar-Test&mac=0A:1B:2C:3D:4E:5F&moduleid=000000&submoduleid=00&pin=013579&ability=6"
 
     @Test
     fun encodedLinkDecodesBackToTheSameText() {
