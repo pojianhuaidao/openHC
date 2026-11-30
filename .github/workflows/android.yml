@@ -144,6 +144,22 @@ jobs:
             echo "== $apk"
             "$apksigner" verify --print-certs "$apk" | grep -iE "certificate SHA-256 digest"
           done
+      - name: 校验包签名与仓库记录的期望指纹一致（同签名护栏）
+        id: signcheck
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/signing.txt"
+          : > "$out"
+          python3 tools/check_signing.py app/build/outputs/apk/debug/app-debug.apk --variant debug | tee -a "$out"
+          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            python3 tools/check_signing.py app/build/outputs/apk/release/app-release.apk --variant release | tee -a "$out"
+          else
+            echo "::warning::本次没有正式包，跳过 release 签名校验"
+          fi
+          grep '^SIGNING|' "$out" > "${RUNNER_TEMP}/signing-lines.txt" || true
+          cat "${RUNNER_TEMP}/signing-lines.txt"
+          echo "signing_file=$out" >> "$GITHUB_OUTPUT"
+
       - name: 校验连接参数确实打进了安装包（内容级）
         if: steps.identity.outputs.have_identity == '1'
         run: |
@@ -184,14 +200,25 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           short="$(git rev-parse --short=7 HEAD)"
+          version="$(grep -oE 'versionName[[:space:]]*=[[:space:]]*"[^"]+"' app/build.gradle.kts | head -1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          version="${version:-0.0.0}"
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            name="hicar-${GITHUB_REF_NAME}-${short}.apk"
+            name="HiCar-${GITHUB_REF_NAME}-${short}.apk"
           else
-            name="hicar-release-latest.apk"
+            name="HiCar-${version}-release-${short}.apk"
           fi
           cp app/build/outputs/apk/release/app-release.apk "dist/${name}"
           cp app/build/outputs/apk/release/BUILD_INFO.txt dist/BUILD_INFO.txt
+          # 滚动页固定名，保证 latest-build 页永远有稳定下载地址
+          cp app/build/outputs/apk/release/app-release.apk dist/hicar-release-latest.apk
+          {
+            echo "版本 ${version}"
+            echo "提交 $(git rev-parse HEAD)"
+            echo "构建 ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            cat "${RUNNER_TEMP}/signing-lines.txt"
+          } > dist/SIGNING.txt
           echo "apk_name=${name}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
           ls -l dist
       - name: 打 tag 时发布正式 Release
         if: startsWith(github.ref, 'refs/tags/') && steps.identity.outputs.have_identity == '1' && steps.signing.outputs.have_release_signing == '1'
@@ -203,6 +230,28 @@ jobs:
             dist/BUILD_INFO.txt
           generate_release_notes: true
           fail_on_unmatched_files: true
+      - name: 每次构建都自动发布版本化 Release
+        if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.signing.outputs.have_release_signing == '1'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}-${{ steps.dist.outputs.version }}
+          name: HiCar ${{ steps.dist.outputs.version }} · 构建 ${{ github.run_number }}
+          prerelease: false
+          make_latest: true
+          body: |
+            每次推送到 main 都会自动构建并出一个正式签名包，这一页对应某一次具体构建，不会变。
+
+            - 版本：${{ steps.dist.outputs.version }}
+            - 提交：${{ github.sha }}
+            - 构建：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            - 签名：以 `SIGNING.txt` 里的证书指纹为准，与 `docs/signing-fingerprint.txt` 一致才算同签名
+            - 想要永远指向最新一版：看 Release `latest-build`
+          files: |
+            dist/${{ steps.dist.outputs.apk_name }}
+            dist/BUILD_INFO.txt
+            dist/SIGNING.txt
+          fail_on_unmatched_files: true
+
       - name: 推送到 main 时更新滚动 Release（最新构建）
         if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.signing.outputs.have_release_signing == '1'
         uses: softprops/action-gh-release@v2
@@ -219,6 +268,19 @@ jobs:
             dist/${{ steps.dist.outputs.apk_name }}
             dist/BUILD_INFO.txt
           fail_on_unmatched_files: true
+      - name: 只保留最近 5 个自动构建 Release
+        if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.signing.outputs.have_release_signing == '1'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          old_tags="$(gh release list --repo "${GITHUB_REPOSITORY}" --limit 100 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("build-"))] | sort_by(.createdAt) | reverse | .[5:] | .[].tagName' || true)"
+          for tag in ${old_tags}; do
+            echo "删除旧构建 Release：${tag}"
+            gh release delete "${tag}" --repo "${GITHUB_REPOSITORY}" --yes --cleanup-tag || true
+          done
+
       - name: 没有连接参数时判定失败
         if: steps.identity.outputs.have_identity != '1'
         run: |

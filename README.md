@@ -140,6 +140,9 @@
 要连得上手机，还需要一份连接参数文件 `hicar-identity.json`（不随源码发布，格式见 [示例](docs/identity.example.json)）：
 把它单独放进一个目录，在 `local.properties` 里写 `hicar.identity.dir=<目录>`（或设环境变量 `HICAR_IDENTITY_DIR`），构建时会打进安装包。
 
+换一台电脑构建、还要出同一个签名的包，见 [换电脑构建与同签名出包](docs/portable-build.md)：密钥放在项目内 `secrets/`（不进 git，随文件夹复制），
+新机器上先跑 `python tools/portable_setup.py` 自检，再用 `python3 tools/check_signing.py` 或 `./gradlew :app:signingReport` 核对指纹。
+
 ## 参与
 
 自己动手解决了某个问题（例如让某款手机、某种车机能用了）的朋友，欢迎：

@@ -11,21 +11,34 @@ val localProperties = Properties().apply {
     if (file.isFile) file.inputStream().use { load(it) }
 }
 
-// 发布签名：密钥不进仓库。环境变量 HICAR_SIGNING 或 local.properties 里的 hicar.signing 指向一份配置文件
-// （storeFile、storePassword、keyAlias、keyPassword）；都没有时正式包不签名，调试包照常用调试密钥。
-val signingProperties: Properties? = (
+// 项目内自带目录：secrets/（.gitignore 里挡住不进仓库，但复制整个项目文件夹时会一起带走）。
+// 有了它，任何一台电脑 clone/复制后不改任何配置也能出与 CI 完全同签名的包。详见 docs/portable-build.md
+val portableSecrets = rootProject.file("secrets")
+
+// 发布签名：环境变量 HICAR_SIGNING > local.properties 的 hicar.signing > secrets/release/release-signing.properties。
+// 配置文件里 storeFile 允许写相对路径（相对配置文件所在目录），整个目录搬走后依然有效。
+val signingPropertiesFile: File? = (
     providers.environmentVariable("HICAR_SIGNING").orNull
         ?: localProperties.getProperty("hicar.signing")
+        ?: portableSecrets.resolve("release/release-signing.properties")
+            .takeIf { it.isFile }?.absolutePath
     )
     ?.takeIf { it.isNotBlank() }
-    ?.let { path -> Properties().apply { file(path).inputStream().use { load(it) } } }
+    ?.let { file(it) }
+    ?.takeIf { it.isFile }
+
+val signingProperties: Properties? = signingPropertiesFile?.let { propsFile ->
+    Properties().apply { propsFile.inputStream().use { load(it) } }
+}
 
 // 连接参数（hicar-identity.json，格式见 docs/identity.example.json）：不进仓库，构建时从本机目录打进 assets。
-// 环境变量 HICAR_IDENTITY_DIR 优先，其次 local.properties 的 hicar.identity.dir；都没有就不打包，装上后首页提示缺少。
+// 环境变量 HICAR_IDENTITY_DIR > local.properties 的 hicar.identity.dir > secrets/identity；都没有就不打包，装上后首页提示缺少。
 val identityFileName = "hicar-identity.json"
 val identityDir: File? = (
     providers.environmentVariable("HICAR_IDENTITY_DIR").orNull
         ?: localProperties.getProperty("hicar.identity.dir")
+        ?: portableSecrets.resolve("identity")
+            .takeIf { it.isDirectory }?.absolutePath
     )
     ?.takeIf { it.isNotBlank() }
     ?.let { file(it) }
@@ -56,12 +69,13 @@ android {
     }
 
     signingConfigs {
-        // 固定调试签名：CI 用 secret 里的 keystore 落到 runner 上，路径由 HICAR_DEBUG_KEYSTORE 给出。
-        // 显式绑定而不依赖 AGP 去猜 ~/.android/debug.keystore，否则每次 runner 换一个随机密钥，
-        // 签名指纹每次都变，设备上已有的包就只能卸载重装。
+        // 固定调试签名：CI 用 secret 里的 keystore 落到 runner 上，路径由 HICAR_DEBUG_KEYSTORE 给出；
+        // 本机默认用 secrets/debug/debug.keystore，保证本机与 CI 的 debug 签名也是同一个。
         val fixedDebugKeystore = (
             providers.environmentVariable("HICAR_DEBUG_KEYSTORE").orNull
                 ?: localProperties.getProperty("hicar.debug.keystore")
+                ?: portableSecrets.resolve("debug/debug.keystore")
+                    .takeIf { it.isFile }?.absolutePath
             )?.takeIf { it.isNotBlank() }?.let { file(it) }
         fixedDebugKeystore?.takeIf { it.isFile }?.let { keystore ->
             create("fixedDebug") {
@@ -72,8 +86,16 @@ android {
             }
         }
         signingProperties?.let { props ->
+            // storeFile 支持相对路径（相对签名配置文件所在目录），整目录搬运后不用改任何东西。
+            val propsFile = signingPropertiesFile
+            val storePath = props.getProperty("storeFile")
+            val storeFile = if (File(storePath).isAbsolute || propsFile == null) {
+                File(storePath)
+            } else {
+                propsFile.parentFile.resolve(storePath)
+            }
             create("release") {
-                storeFile = file(props.getProperty("storeFile"))
+                this.storeFile = storeFile
                 storePassword = props.getProperty("storePassword")
                 keyAlias = props.getProperty("keyAlias")
                 keyPassword = props.getProperty("keyPassword")

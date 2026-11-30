@@ -1,0 +1,4 @@
+release-sha256=54:F2:06:C4:8C:71:59:51:FD:F3:AC:8A:18:5E:13:46:84:FA:73:30:82:26:FD:E6:31:77:7A:42:BF:21:2E:08
+release-alias=hicar
+debug-sha256=06:41:7D:F6:FE:0E:A7:C8:5B:CA:DE:7F:13:E5:86:E4:2E:74:69:22:BA:BD:74:6C:47:D4:1A:77:80:C6:CB:21
+debug-alias=androiddebugkey
