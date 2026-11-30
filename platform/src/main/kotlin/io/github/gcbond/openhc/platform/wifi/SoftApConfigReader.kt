@@ -68,6 +68,8 @@ object SoftApConfigReader {
         val passphrase: String,
         val band: WifiBand?,
         val source: Source,
+        /** 系统热点配置里的信道：0 = 由系统挑（或者没读到）。比频段字段可靠，用来换算报给手机的频率。 */
+        val channel: Int = 0,
     ) {
         /** 这份配置是不是真从车机系统里读到的（false = 猜的，不能拿去连手机）。 */
         val confident: Boolean get() = source.confident
@@ -141,6 +143,7 @@ object SoftApConfigReader {
             networkName = name,
             passphrase = shell.passphrase?.takeIf { plausiblePassphrase(it) }.orEmpty(),
             band = shell.band,
+            channel = shell.channel,
             source = Source.ADB_SHELL,
         )
     }

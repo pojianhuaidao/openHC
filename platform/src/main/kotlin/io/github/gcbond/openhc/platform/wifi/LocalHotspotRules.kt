@@ -479,6 +479,26 @@ object LocalHotspotRules {
         frequencyOf(channel, WifiBand.GHZ_2) ?: frequencyOf(channel, WifiBand.GHZ_5)
 
     /**
+     * 车机报的频段，信道优先。
+     *
+     * 系统 `getBand()` 那套是按位掩码（1 = 2.4 GHz、2 = 5 GHz、4 = 6 GHz、8 = 60 GHz），实测车机把实际开在 5 GHz 的热点
+     * 报成 6（2 | 4 = 5 GHz 与 6 GHz 两个位一起给）。车机这套互联协议只用 2.4 / 5 GHz，所以报的里含 5 GHz 就按 5 GHz 认、
+     * 其次 2.4 GHz；6 GHz、60 GHz 只在上两位都没有时才认（这套协议用不上，一律当未知）。
+     *
+     * 信道比频段字段可靠：落到 1–14 就是 2.4 GHz，32–177 就是 5 GHz，所以先按信道换算。
+     *
+     * @param channel 系统热点配置里的信道，0 表示由系统挑或者没读到
+     * @param reported 频段字段转出来的文本（"2" / "5" / "6" / "60"），读不到为 null
+     */
+    fun bandOfReported(channel: Int, reported: String?): WifiBand? = when {
+        channel in 1..14 -> WifiBand.GHZ_2
+        channel in 32..177 -> WifiBand.GHZ_5
+        reported == "5" -> WifiBand.GHZ_5
+        reported == "2" -> WifiBand.GHZ_2
+        else -> null
+    }
+
+    /**
      * 老式热点配置（安卓 8～10 的本地热点配置用它）的频段、信道字段：频段 0 = 2.4 GHz、1 = 5 GHz、-1 = 任选；
      * 信道 0 = 由系统挑。读不到字段传 null。
      */

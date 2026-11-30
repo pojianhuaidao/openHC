@@ -472,4 +472,20 @@ class LocalHotspotRulesTest {
         assertEquals(true, HotspotFrequencySource.MANUAL.verified)
         assertEquals("设置页手填的 BSSID", HotspotMacSource.MANUAL.label)
     }
+
+    @Test
+    fun reportedBandFollowsTheChannelFirst() {
+        // 实测事故：车机把实际开在 5 GHz 149 信道的热点报成 6（2.4 GHz 与 6 GHz 两个位），按信道认就是 5 GHz。
+        assertEquals(WifiBand.GHZ_5, LocalHotspotRules.bandOfReported(149, "6"))
+        assertEquals(WifiBand.GHZ_5, LocalHotspotRules.bandOfReported(36, "6"))
+        assertEquals(WifiBand.GHZ_2, LocalHotspotRules.bandOfReported(6, "5"))
+        // 读不到信道时才看频段字段；6 GHz、60 GHz 这套互联协议用不上，一律当未知。
+        assertEquals(WifiBand.GHZ_5, LocalHotspotRules.bandOfReported(0, "5"))
+        assertEquals(WifiBand.GHZ_2, LocalHotspotRules.bandOfReported(0, "2"))
+        assertNull(LocalHotspotRules.bandOfReported(0, "6"))
+        assertNull(LocalHotspotRules.bandOfReported(0, "60"))
+        assertNull(LocalHotspotRules.bandOfReported(0, null))
+        // 信道号不在 WiFi 范围里的不收。
+        assertNull(LocalHotspotRules.bandOfReported(200, null))
+    }
 }

@@ -485,7 +485,12 @@ class LocalHotspotOwner private constructor(context: Context) {
                 passphrase = mergedPassphrase,
                 bssid = bssid ?: shell.bssid,
                 security = mergedSecurity,
-                hint = hint ?: shell.band?.let { HotspotBandHint(it, 0) },
+                // 系统给了频段或信道就都带上：频段字段可能报不准，信道落在哪一段是定死的，换算频率以信道为准。
+                hint = hint ?: if (shell.band != null || shell.channel > 0) {
+                    HotspotBandHint(shell.band, shell.channel)
+                } else {
+                    null
+                },
             )
         }
     }

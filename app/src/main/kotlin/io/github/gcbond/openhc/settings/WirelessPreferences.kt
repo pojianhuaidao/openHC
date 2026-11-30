@@ -120,6 +120,7 @@ class WirelessPreferences(context: Context) {
             auto.band ?: defaultHotspotBand(),
             manualBssid,
             manualChannel,
+            auto.channel,
         )
     }
 

@@ -19,10 +19,13 @@ class CarHotspotSettings(
     val band: WifiBand,
     val manualBssid: String? = null,
     val manualChannel: Int = 0,
+    /** 系统热点配置里读到的信道（0 = 读不到或由系统挑）：推测报给手机的频率时用它换算，比频段字段准。 */
+    val autoChannel: Int = 0,
 ) {
     override fun toString() =
         "CarHotspotSettings(${band.label}，BSSID ${if (manualBssid != null) "手填" else "未填"}，" +
-            "信道 ${if (manualChannel > 0) manualChannel else "未填"}，网络名与密码不显示)"
+            "信道 ${if (manualChannel > 0) manualChannel else "未填"}" +
+            "，系统信道 ${if (autoChannel > 0) autoChannel else "未读到"}，网络名与密码不显示)"
 }
 
 /**
@@ -157,7 +160,7 @@ class CarHotspot(
             log("热点 BSSID 是 IPv6 反推的：安卓默认按隐私规则生成链路本地地址，反推出来的可能不是真 BSSID，手机照它找不到热点")
         }
         if (macSource == HotspotMacSource.PLACEHOLDER) log("读不到热点的真实地址，连接串里用占位值：手机认不出这个热点，多半连不上")
-        val (estimated, estimatedSource) = LocalHotspotRules.estimateFrequency(HotspotBandHint(settings.band, 0))
+        val (estimated, estimatedSource) = LocalHotspotRules.estimateFrequency(HotspotBandHint(settings.band, settings.autoChannel))
         val manualFrequency = LocalHotspotRules.frequencyOfManualChannel(settings.manualChannel) ?: 0
         // 频率的取值顺序：系统回报的真实频率 > 设置页手填的信道 > 系统扫描里同名热点的频率 > 按频段挑的常用信道（后者是推测）。
         val measured =

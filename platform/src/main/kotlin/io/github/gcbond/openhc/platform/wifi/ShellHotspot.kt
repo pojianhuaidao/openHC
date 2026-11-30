@@ -16,6 +16,8 @@ class ShellHotspot(
     val bssid: String? = null,
     val interfaceName: String? = null,
     val band: WifiBand? = null,
+    /** 系统热点配置里的信道：0 = 由系统挑（或者读不到）。信道比频段字段可靠，报频率时用它换算。 */
+    val channel: Int = 0,
     /** 读到的通道（系统热点接口、热点配置文件、网卡、`dumpsys`），日志用。 */
     val source: String = "",
 ) {
@@ -30,6 +32,7 @@ class ShellHotspot(
         append("，BSSID ").append(MacText.mask(bssid))
         interfaceName?.let { append("，网卡 ").append(it) }
         band?.let { append("，").append(it.label) }
+        if (channel > 0) append("，第 ").append(channel).append(" 信道")
         append(")")
     }
 }

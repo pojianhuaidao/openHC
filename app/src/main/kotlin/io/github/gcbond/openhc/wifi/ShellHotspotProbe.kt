@@ -4,10 +4,10 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
+import io.github.gcbond.openhc.platform.wifi.LocalHotspotRules
 import io.github.gcbond.openhc.platform.wifi.MacText
 import io.github.gcbond.openhc.platform.wifi.ShellHotspot
 import io.github.gcbond.openhc.platform.wifi.ShellHotspotSource
-import io.github.gcbond.openhc.platform.wifi.WifiBand
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
 
@@ -78,22 +78,20 @@ internal class ShellHotspotProbe(
             Log.i(TAG, "小程序没读到热点信息：${parts.getOrNull(1) ?: "?"}")
             return cached()
         }
-        val fields = HashMap<String, String>(6)
+        val fields = HashMap<String, String>(parts.size)
         for (index in 2 until parts.size) {
             val field = parts[index]
             val at = field.indexOf('=')
             if (at > 0) fields[field.substring(0, at)] = field.substring(at + 1)
         }
+        val channel = fields["ch"]?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: 0
         val hotspot = ShellHotspot(
             networkName = decode(fields["ssid64"]),
             passphrase = decode(fields["pwd64"]),
             bssid = MacText.normalize(fields["bssid"]),
             interfaceName = fields["iface"]?.takeIf { it.isNotEmpty() && it != "-" },
-            band = when (fields["band"]) {
-                "2" -> WifiBand.GHZ_2
-                "5" -> WifiBand.GHZ_5
-                else -> null
-            },
+            band = LocalHotspotRules.bandOfReported(channel, fields["band"]),
+            channel = channel,
             source = fields["src"]?.takeIf { it.isNotEmpty() && it != "-" } ?: "未知通道",
         )
         Log.i(TAG, "本机 ADB 读到热点信息：$hotspot")

@@ -105,6 +105,8 @@ public final class HotspotInfoMain {
         String bssid = null;
         String iface = null;
         String band = "-";
+        String bandMask = "-";
+        int channel = 0;
         String source = "-";
 
         Object wifi = null;
@@ -122,7 +124,10 @@ public final class HotspotInfoMain {
                     ssid = text(call(config, "getSsid"));
                     passphrase = text(call(config, "getPassphrase"));
                     bssid = usableMac(text(call(config, "getBssid"))) ? text(call(config, "getBssid")) : null;
-                    band = bandText(call(config, "getBand"));
+                    Object rawBand = call(config, "getBand");
+                    band = bandText(rawBand);
+                    if (rawBand instanceof Integer) bandMask = String.valueOf(rawBand);
+                    channel = channelOf(config);
                     if (ssid != null) source = "softap_config";
                 }
             } catch (Throwable ignored) {
@@ -137,6 +142,7 @@ public final class HotspotInfoMain {
                         passphrase = stripQuotes(config.preSharedKey);
                         if (usableMac(config.BSSID)) bssid = config.BSSID;
                         band = bandLegacy(config);
+                        channel = channelLegacy(config);
                         if (ssid != null) source = "legacy_config";
                     }
                 } catch (Throwable ignored) {
@@ -180,6 +186,8 @@ public final class HotspotInfoMain {
         if (bssid != null) detail.append("|bssid=").append(bssid);
         if (iface != null) detail.append("|iface=").append(iface);
         detail.append("|band=").append(band);
+        detail.append("|bandMask=").append(bandMask);
+        detail.append("|ch=").append(channel);
         return new String[]{"OK", detail.toString()};
     }
 
@@ -380,21 +388,42 @@ public final class HotspotInfoMain {
         return mac.trim().toLowerCase().replace('-', ':');
     }
 
-    /** `SoftApConfiguration` 的频段常量：1 = 2.4 GHz，2 = 5 GHz，3 = 6 GHz，4 = 60 GHz。 */
+    /** `SoftApConfiguration` 的频段常量是按位的：1 = 2.4 GHz，2 = 5 GHz，4 = 6 GHz，8 = 60 GHz。 */
     private static String bandText(Object value) {
         if (!(value instanceof Integer)) return "-";
-        switch ((Integer) value) {
-            case 1:
-                return "2";
-            case 2:
-                return "5";
-            case 3:
-                return "6";
-            case 4:
-                return "60";
-            default:
-                return "-";
+        // getBand() 给的是按位的频段表（WifiScanner.WIFI_BAND_*）：1 = 2.4 GHz、2 = 5 GHz、4 = 6 GHz、8 = 60 GHz。
+        // 实测车机把实际开在 5 GHz 的热点报成 6（2 | 4 = 5 GHz 与 6 GHz 两个位一起给）：车机这套互联协议只用 2.4 / 5 GHz，
+        // 所以有 5 GHz 位就按 5 GHz 认，其次 2.4 GHz；6 GHz、60 GHz 只在上面两位都没有时才认。
+        int mask = (Integer) value;
+        if ((mask & 2) != 0) return "5";
+        if ((mask & 1) != 0) return "2";
+        if ((mask & 4) != 0) return "6";
+        if ((mask & 8) != 0) return "60";
+        return "-";
+    }
+
+    /**
+     * 新式热点配置里的信道：0 表示由系统挑（或者读不到）。
+     *
+     * 频段那个字段不可靠（实测车机把 5 GHz 报成 6），信道才说得清实际落在哪一段：149 就是 5 GHz 的 5745 MHz。
+     */
+    private static int channelOf(Object config) {
+        try {
+            Object channel = call(config, "getChannel");
+            if (channel instanceof Integer && (Integer) channel > 0) return (Integer) channel;
+        } catch (Throwable ignored) {
+            // 安卓 11 以前没有这个接口。
         }
+        try {
+            Object channels = call(config, "getChannels");
+            if (channels instanceof android.util.SparseIntArray) {
+                android.util.SparseIntArray array = (android.util.SparseIntArray) channels;
+                if (array.size() > 0 && array.keyAt(0) > 0) return array.keyAt(0);
+            }
+        } catch (Throwable ignored) {
+            // 安卓 13 起才有 getChannels()。
+        }
+        return 0;
     }
 
     /** 老接口把频段放在隐藏字段 `apBand` 里（0 = 2.4 GHz，1 = 5 GHz）。 */
@@ -404,6 +433,17 @@ public final class HotspotInfoMain {
             return field.getInt(config) == 1 ? "5" : "2";
         } catch (Throwable t) {
             return "-";
+        }
+    }
+
+    /** 老接口的信道放在隐藏字段 `apChannel` 里（0 = 由系统挑）。 */
+    private static int channelLegacy(WifiConfiguration config) {
+        try {
+            java.lang.reflect.Field field = config.getClass().getField("apChannel");
+            int channel = field.getInt(config);
+            return channel > 0 ? channel : 0;
+        } catch (Throwable t) {
+            return 0;
         }
     }
 
