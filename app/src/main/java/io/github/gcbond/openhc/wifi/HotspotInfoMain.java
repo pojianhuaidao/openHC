@@ -17,7 +17,7 @@ import java.util.List;
  * {@code CLASSPATH=<HiCar 安装包> app_process /system/bin io.github.gcbond.openhc.wifi.HotspotInfoMain read}。
  *
  * <p>为什么非要走 shell：安卓 11 起普通应用读系统热点配置要 {@code NETWORK_SETTINGS} 签名权限（直接抛 SecurityException），
- * 读网卡 MAC 也一律给 {@code 02:00:00:00:00:00}（`/sys/class/net/*&#47;address` 对应用域 permission denied）。
+ * 读网卡 MAC 也一律给 {@code 02:00:00:00:00:00}（{@code /sys/class/net} 下各网卡的 {@code address} 对应用域 permission denied）。
  * shell 身份两样都能读到，而车机本机的网络 ADB 默认开着（init 里 {@code setprop service.adb.tcp.port 5555}），
  * 所以不需要 root。
  *

@@ -135,9 +135,9 @@ class CarHotspot(
         // BSSID 的取值顺序：本机 ADB（shell 身份）读到的网卡地址 > 系统回报的真实 BSSID > 设置页手填的 >
         // 网卡硬件地址 > IPv6 反推 > 占位值。shell 身份也是「系统真值」：普通应用读网卡 MAC 一律给 02:00:00:00:00:00。
         val manualBssid = settings.manualBssid
-        val shell = ShellHotspotHolder.cached()
+        val shellBssid = ShellHotspotHolder.cached()?.bssid
         val (bssid, macSource) = when {
-            shell?.bssid != null -> shell.bssid to HotspotMacSource.SHELL
+            shellBssid != null -> shellBssid to HotspotMacSource.SHELL
             reported.bssid != null -> reported.bssid to HotspotMacSource.REPORTED
             manualBssid != null -> manualBssid to HotspotMacSource.MANUAL
             hardwareText != null -> hardwareText to HotspotMacSource.INTERFACE

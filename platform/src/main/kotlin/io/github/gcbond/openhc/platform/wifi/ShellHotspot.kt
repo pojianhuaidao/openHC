@@ -4,7 +4,7 @@ package io.github.gcbond.openhc.platform.wifi
  * 以 shell 身份（车机本机的网络 ADB：`127.0.0.1:5555`，由应用自己的 ADB 钥匙认证）读到的热点信息。
  *
  * 为什么需要这一层：安卓 11 起普通应用既读不到系统热点配置（`NETWORK_SETTINGS` 签名权限），也读不到网卡 MAC
- * （`WifiInfo` / `NetworkInterface` 都给 `02:00:00:00:00:00`，`/sys/class/net/*/address` 对应用域 `permission denied`）。
+ * （`WifiInfo` / `NetworkInterface` 都给 `02:00:00:00:00:00`，`/sys/class/net` 下各网卡的 `address` 对应用域 `permission denied`）。
  * 而 `shell` 身份两样都能读：`IWifiManager.getSoftApConfiguration()` 不报权限错，`/sys/class/net/<网卡>/address`
  * 也能直接读。车机本机的网络 ADB 默认开着（`init` 里 `setprop service.adb.tcp.port 5555`），所以这条路不 root 也能走。
  *
