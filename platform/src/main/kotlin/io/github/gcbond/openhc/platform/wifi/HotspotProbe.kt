@@ -56,6 +56,7 @@ object HotspotProbe {
         val lines = ArrayList<String>(6)
         lines += "热点自检｜连接串名称：${nameFact(ssid)}"
         val bssidFact = when (bssidSource) {
+            HotspotMacSource.SHELL -> "本机 ADB 以 shell 身份读的"
             HotspotMacSource.REPORTED -> "系统报的"
             HotspotMacSource.MANUAL -> "设置页手填的"
             HotspotMacSource.CONFIG, HotspotMacSource.INTERFACE, HotspotMacSource.LINK_LOCAL -> "按网卡地址算的"
