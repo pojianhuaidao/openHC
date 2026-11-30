@@ -265,9 +265,26 @@ jobs:
             - 提交：${{ github.sha }}
             - 构建：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           files: |
-            dist/${{ steps.dist.outputs.apk_name }}
+            dist/hicar-release-latest.apk
             dist/BUILD_INFO.txt
+            dist/SIGNING.txt
           fail_on_unmatched_files: true
+      - name: 清理滚动页里的历史带名文件
+        if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.signing.outputs.have_release_signing == '1'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          names="$(gh release view latest-build --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name' 2>/dev/null || true)"
+          for name in ${names}; do
+            case "${name}" in
+              hicar-release-latest.apk|BUILD_INFO.txt|SIGNING.txt) ;;
+              *)
+                echo "删除滚动页旧文件：${name}"
+                gh release delete-asset latest-build "${name}" --repo "${GITHUB_REPOSITORY}" --yes || true
+                ;;
+            esac
+          done
       - name: 只保留最近 5 个自动构建 Release
         if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.signing.outputs.have_release_signing == '1'
         env:
