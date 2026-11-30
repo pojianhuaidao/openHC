@@ -302,6 +302,7 @@ class HotspotRequestMachine(
 
 /** 热点的 BSSID（写进连接串）取自哪里。 */
 enum class HotspotMacSource(val label: String) {
+    SHELL("车机本机 ADB 读到的网卡地址"),
     CONFIG("系统给的热点配置"),
     REPORTED("系统回报的热点信息"),
     MANUAL("设置页手填的 BSSID"),
@@ -526,9 +527,9 @@ object LocalHotspotRules {
     }
 
     /**
-     * 写进连接串的 BSSID：系统热点配置里给了就用（多数系统不给），其次系统回报的热点信息（安卓 13 起，[reportedBssid]），
-     * 再次热点网卡的硬件地址（新系统对普通应用常常给不出），再次由热点网卡 IPv6 链路本地地址反推的（[linkLocalMac]）；
-     * 都没有用占位值 [MacText.PLACEHOLDER]。
+     * 写进连接串的 BSSID：车机本机 ADB（shell 身份）读到的网卡地址最可靠（[shellBssid]），其次系统热点配置里给了就用
+     * （多数系统不给），其次系统回报的热点信息（安卓 13 起，[reportedBssid]），再次热点网卡的硬件地址（新系统对普通应用
+     * 常常给不出），再次由热点网卡 IPv6 链路本地地址反推的（[linkLocalMac]）；都没有用占位值 [MacText.PLACEHOLDER]。
      * 有车主在安卓 13 车机上实测：手机按 BSSID 精确找网，占位值找不到。
      */
     fun pickBssid(
@@ -536,7 +537,9 @@ object LocalHotspotRules {
         interfaceMac: ByteArray?,
         reportedBssid: String? = null,
         linkLocalMac: String? = null,
+        shellBssid: String? = null,
     ): Pair<String, HotspotMacSource> {
+        MacText.normalize(shellBssid)?.let { return it to HotspotMacSource.SHELL }
         MacText.normalize(configBssid)?.let { return it to HotspotMacSource.CONFIG }
         MacText.normalize(reportedBssid)?.let { return it to HotspotMacSource.REPORTED }
         MacText.of(interfaceMac)?.let { return it to HotspotMacSource.INTERFACE }

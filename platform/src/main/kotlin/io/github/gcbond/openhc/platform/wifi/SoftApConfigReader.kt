@@ -53,6 +53,7 @@ object SoftApConfigReader {
      * 供比对，不能拿去连接——设置页据此提示车主手填。
      */
     enum class Source(val label: String, val confident: Boolean = true) {
+        ADB_SHELL("车机本机 ADB（shell 身份）"),
         ROM_PROPERTY("车机系统属性"),
         ROM_CONFIG_FILE("车机热点配置文件"),
         SYSTEM_SETTINGS("系统设置里的热点条目"),
@@ -82,8 +83,10 @@ object SoftApConfigReader {
      * ——之前无线连不上就是这么来的。所以读不到就返回 null，由设置页提示车主手填；[romBuiltIn] 只在日志里留个
      * 指纹，供车主拿车机设置里显示的热点名来比对。
      */
-    fun read(context: Context, log: (String) -> Unit = {}): Result? {
-        val candidates = ArrayList<Result>(4)
+    fun read(context: Context, log: (String) -> Unit = {}, allowBlockingShell: Boolean = false): Result? {
+        val candidates = ArrayList<Result>(5)
+        // 本机 ADB（shell 身份）读到的就是系统自己保存的那一份，最可靠，放第一位。
+        adbShell(log, allowBlockingShell)?.let { candidates += it }
         romProperty(log)?.let { candidates += it }
         romConfigFile(log)?.let { candidates += it }
         systemSettings(context, log)?.let { candidates += it }
@@ -105,6 +108,41 @@ object SoftApConfigReader {
         }
         log("车机热点配置来源：${chosen.source.label}，${chosen.band?.label ?: "频段未知"}")
         return chosen
+    }
+
+    // ------------------------------------------------------------ 0. 本机 ADB（shell 身份）
+
+    /**
+     * 经车机本机的网络 ADB、以 `shell` 身份读系统热点配置（实现在 app 模块，见 [ShellHotspotSource]）。
+     *
+     * 这是唯一「读到的就是系统自己保存的那一份」的通道：安卓 11 起的 `NETWORK_SETTINGS` 签名权限在 shell 身份下不拦，
+     * 热点配置文件和网卡 MAC 对 shell 也都可读。默认只取上次读到的缓存，不在这里等 ADB（连接流程等不起）；
+     * [allowBlocking] 为真时（后台预热、导出诊断日志）才现读一次。
+     */
+    private fun adbShell(log: (String) -> Unit, allowBlocking: Boolean): Result? {
+        val source = ShellHotspotHolder.source ?: return null
+        if (allowBlocking) source.prefetch()
+        val shell = if (allowBlocking) source.read() ?: source.cached() else source.cached()
+        if (shell == null) {
+            if (allowBlocking) {
+                log("本机 ADB：没读到热点配置（车机没开网络 ADB，或者没授权这个应用调试）")
+            } else {
+                log("本机 ADB：还没有读到过热点配置，后台读一次再说")
+            }
+            return null
+        }
+        val name = shell.networkName?.takeIf { plausibleName(it) }
+        if (name == null) {
+            log("本机 ADB：$shell（没有名称，按没读到处理）")
+            return null
+        }
+        log("本机 ADB：读到热点配置（$shell）")
+        return Result(
+            networkName = name,
+            passphrase = shell.passphrase?.takeIf { plausiblePassphrase(it) }.orEmpty(),
+            band = shell.band,
+            source = Source.ADB_SHELL,
+        )
     }
 
     // ------------------------------------------------------------ 1. 系统属性

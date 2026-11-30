@@ -33,7 +33,7 @@ internal class LocalAdbRunner(context: Context, private val helper: AdbHelper, p
 
     override fun run(command: String, ask: Boolean): AdbSwitchResult {
         val keys = try {
-            loadKeys(app)
+            localAdbKeys(app)
         } catch (e: GeneralSecurityException) {
             Log.w(tag, "ADB 钥匙读不了：${e.javaClass.simpleName}")
             return AdbSwitchResult.FAILED
@@ -87,7 +87,7 @@ internal class LocalAdbRunner(context: Context, private val helper: AdbHelper, p
         try {
             socket.tcpNoDelay = true
             socket.soTimeout = handshakeMillis
-            val client = AdbClient(BufferedInputStream(socket.getInputStream()), socket.getOutputStream(), keys, KEY_COMMENT)
+            val client = AdbClient(BufferedInputStream(socket.getInputStream()), socket.getOutputStream(), keys, ADB_KEY_COMMENT)
             when (client.connect(mayAsk)) {
                 AdbClient.Access.READY -> {
                     socket.soTimeout = COMMAND_TIMEOUT_MS
@@ -115,32 +115,34 @@ internal class LocalAdbRunner(context: Context, private val helper: AdbHelper, p
         const val APPROVAL_TIMEOUT_MS = 60_000
         const val APPROVAL_POLL_MS = 2_000L
 
-        /** 小程序 10 秒内自己退出，这里多留一些启动时间。 */
+        /** 小程序 20 秒内自己退出，这里多留一些启动时间。 */
         const val COMMAND_TIMEOUT_MS = 20_000
-        const val KEY_DIR = "adb"
-        const val KEY_COMMENT = "HiCar"
-        val keyLock = Any()
-
-        /** 读本应用的 ADB 钥匙，没有就生成一把。几个功能的后台线程可能同时来读，加锁免得各生成一把。 */
-        fun loadKeys(app: Context): KeyPair = synchronized(keyLock) {
-            val dir = File(app.noBackupFilesDir, KEY_DIR)
-            val private = File(dir, "key")
-            val public = File(dir, "key.pub")
-            val factory = KeyFactory.getInstance("RSA")
-            if (private.isFile && public.isFile) {
-                return KeyPair(
-                    factory.generatePublic(X509EncodedKeySpec(public.readBytes())),
-                    factory.generatePrivate(PKCS8EncodedKeySpec(private.readBytes())),
-                )
-            }
-            if (!dir.isDirectory && !dir.mkdirs()) throw IOException("建不了钥匙目录")
-            val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(AdbAuth.KEY_BITS) }.generateKeyPair()
-            private.writeBytes(pair.private.encoded)
-            public.writeBytes(pair.public.encoded)
-            Log.i("HiCar-Adb", "生成了本应用的 ADB 钥匙")
-            pair
-        }
     }
+}
+
+internal const val ADB_KEY_COMMENT = "HiCar"
+private const val ADB_KEY_DIR = "adb"
+
+internal val adbKeyLock = Any()
+
+/** 读本应用的 ADB 钥匙（几个功能共用一把），没有就生成一把。后台线程可能同时来读，加锁免得各生成一把。 */
+internal fun localAdbKeys(app: Context): KeyPair = synchronized(adbKeyLock) {
+    val dir = File(app.noBackupFilesDir, ADB_KEY_DIR)
+    val private = File(dir, "key")
+    val public = File(dir, "key.pub")
+    val factory = KeyFactory.getInstance("RSA")
+    if (private.isFile && public.isFile) {
+        return KeyPair(
+            factory.generatePublic(X509EncodedKeySpec(public.readBytes())),
+            factory.generatePrivate(PKCS8EncodedKeySpec(private.readBytes())),
+        )
+    }
+    if (!dir.isDirectory && !dir.mkdirs()) throw IOException("建不了钥匙目录")
+    val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(AdbAuth.KEY_BITS) }.generateKeyPair()
+    private.writeBytes(pair.private.encoded)
+    public.writeBytes(pair.public.encoded)
+    Log.i("HiCar-Adb", "生成了本应用的 ADB 钥匙")
+    pair
 }
 
 /** 单个后台线程（守护线程）。 */

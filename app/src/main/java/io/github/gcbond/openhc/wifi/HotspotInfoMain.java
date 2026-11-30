@@ -1,0 +1,444 @@
+package io.github.gcbond.openhc.wifi;
+
+import android.net.wifi.WifiConfiguration;
+import android.os.IBinder;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.lang.reflect.Method;
+import java.nio.charset.Charset;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 车机热点信息的命令行入口。由 HiCar 经车机本机的网络 ADB、以 shell 身份运行：
+ * {@code CLASSPATH=<HiCar 安装包> app_process /system/bin io.github.gcbond.openhc.wifi.HotspotInfoMain read}。
+ *
+ * <p>为什么非要走 shell：安卓 11 起普通应用读系统热点配置要 {@code NETWORK_SETTINGS} 签名权限（直接抛 SecurityException），
+ * 读网卡 MAC 也一律给 {@code 02:00:00:00:00:00}（`/sys/class/net/*&#47;address` 对应用域 permission denied）。
+ * shell 身份两样都能读到，而车机本机的网络 ADB 默认开着（init 里 {@code setprop service.adb.tcp.port 5555}），
+ * 所以不需要 root。
+ *
+ * <p>只读，不改车机的任何设置。按可靠程度依次取：
+ * <ol>
+ *   <li>{@code IWifiManager.getSoftApConfiguration()}——系统当前保存的热点配置（安卓 11 起）；</li>
+ *   <li>{@code IWifiManager.getWifiApConfiguration()}——老的 {@code WifiConfiguration} 写法（安卓 10 及以下）；</li>
+ *   <li>热点配置文件（{@code /data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml}、{@code softap.conf}）；</li>
+ *   <li>热点网卡的硬件地址：{@code /sys/class/net/<网卡>/address}，读不到再退到 {@code ip link}。</li>
+ * </ol>
+ *
+ * <p>输出一行：{@code HICAR_HOTSPOT_INFO|结果|k=v|k=v...}。结果为 {@code OK}（至少读到一样）、{@code NONE}（什么都没读到）、
+ * {@code DENIED}（不是 shell 身份）、{@code FAILED}（出错）。名称和密码按 UTF-8 Base64 写（{@code ssid64} / {@code pwd64}），
+ * 免得名称里的空格、竖线、换行把这一行撑坏。12 秒内没完成就自行退出，不留有权限的进程。
+ */
+public final class HotspotInfoMain {
+    public static final String HEADER = "HICAR_HOTSPOT_INFO";
+    public static final String READ = "read";
+
+    private static final long DEADLINE_MS = 12_000L;
+    private static final int SHELL_UID = 2000;
+    private static final int ROOT_UID = 0;
+    private static final Charset UTF8 = Charset.forName("UTF-8");
+
+    /** 系统保存热点配置的几个位置（安卓 11 起走了 apex，老系统还在 /data/misc/wifi）。 */
+    private static final String[] CONFIG_FILES = {
+        "/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml",
+        "/data/misc/wifi/WifiConfigStoreSoftAp.xml",
+        "/data/misc/apexdata/com.android.wifi/softap.conf",
+        "/data/misc/wifi/softap.conf",
+        "/data/vendor/wifi/softap.conf",
+    };
+
+    /** 最像热点的网卡名前缀（排前面先试）。 */
+    private static final String[] AP_PREFIXES = {"ap", "softap", "swlan", "uap", "wlan", "wl", "wifi"};
+
+    /** 肯定不是热点的网卡名前缀。 */
+    private static final String[] NOT_AP_PREFIXES = {
+        "lo", "p2p", "tun", "ppp", "rmnet", "ccmni", "rndis", "usb", "ncm", "dummy", "eth", "sit", "ifb", "veth", "bond",
+    };
+
+    private HotspotInfoMain() {
+    }
+
+    public static void main(String[] args) {
+        Thread deadline = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Thread.sleep(DEADLINE_MS);
+                } catch (InterruptedException ignored) {
+                    return;
+                }
+                System.exit(2);
+            }
+        }, "hicar-hotspot-info-deadline");
+        deadline.setDaemon(true);
+        deadline.start();
+
+        String result = "FAILED";
+        StringBuilder detail = new StringBuilder();
+        try {
+            int uid = android.os.Process.myUid();
+            if (uid != SHELL_UID && uid != ROOT_UID) {
+                result = "DENIED";
+            } else if (args.length != 1 || !READ.equals(args[0])) {
+                result = "FAILED";
+            } else {
+                String[] read = read();
+                result = read[0];
+                detail.append(read[1]);
+            }
+        } catch (Throwable t) {
+            result = "FAILED";
+            detail.append("error=").append(t.getClass().getSimpleName());
+        }
+        System.out.println(HEADER + "|" + result + (detail.length() == 0 ? "|-" : "|" + detail));
+        System.exit(0);
+    }
+
+    /** 返回 {结果, k=v|k=v 明细}。 */
+    private static String[] read() {
+        String ssid = null;
+        String passphrase = null;
+        String bssid = null;
+        String iface = null;
+        String band = "-";
+        String source = "-";
+
+        Object wifi = null;
+        try {
+            wifi = service("wifi", "android.net.wifi.IWifiManager$Stub");
+        } catch (Throwable ignored) {
+            // 没有 WiFi 服务：还能从配置文件和网卡读。
+        }
+
+        // 1、2. 系统热点配置。
+        if (wifi != null) {
+            try {
+                Object config = call(wifi, "getSoftApConfiguration");
+                if (config != null) {
+                    ssid = text(call(config, "getSsid"));
+                    passphrase = text(call(config, "getPassphrase"));
+                    bssid = usableMac(text(call(config, "getBssid"))) ? text(call(config, "getBssid")) : null;
+                    band = bandText(call(config, "getBand"));
+                    if (ssid != null) source = "softap_config";
+                }
+            } catch (Throwable ignored) {
+                // 老系统没有这个接口。
+            }
+            if (ssid == null) {
+                try {
+                    Object legacy = call(wifi, "getWifiApConfiguration");
+                    if (legacy instanceof WifiConfiguration) {
+                        WifiConfiguration config = (WifiConfiguration) legacy;
+                        ssid = stripQuotes(config.SSID);
+                        passphrase = stripQuotes(config.preSharedKey);
+                        if (usableMac(config.BSSID)) bssid = config.BSSID;
+                        band = bandLegacy(config);
+                        if (ssid != null) source = "legacy_config";
+                    }
+                } catch (Throwable ignored) {
+                    // 安卓 11 起这个接口也还在，读不到就算了。
+                }
+            }
+            try {
+                String name = text(call(wifi, "getSoftApInterfaceName"));
+                if (name != null && !name.isEmpty()) iface = name;
+            } catch (Throwable ignored) {
+                // 取不到就靠下面按名字猜。
+            }
+        }
+
+        // 3. 热点配置文件。
+        if (ssid == null) {
+            String[] fromFile = readConfigFile();
+            if (fromFile != null) {
+                ssid = fromFile[0];
+                if (passphrase == null) passphrase = fromFile[1];
+                if (bssid == null && usableMac(fromFile[2])) bssid = fromFile[2];
+                source = "config_file";
+            }
+        }
+
+        // 4. 热点网卡的硬件地址（BSSID 只能靠它）。
+        if (!usableMac(bssid)) {
+            String mac = hardwareAddress(iface);
+            if (mac != null) {
+                bssid = mac;
+                if ("-".equals(source)) source = "net_mac";
+            }
+        }
+
+        if (ssid == null && bssid == null && iface == null) return new String[]{"NONE", "-"};
+
+        StringBuilder detail = new StringBuilder();
+        detail.append("src=").append(source);
+        if (ssid != null) detail.append("|ssid64=").append(base64(ssid));
+        if (passphrase != null && !passphrase.isEmpty()) detail.append("|pwd64=").append(base64(passphrase));
+        if (bssid != null) detail.append("|bssid=").append(bssid);
+        if (iface != null) detail.append("|iface=").append(iface);
+        detail.append("|band=").append(band);
+        return new String[]{"OK", detail.toString()};
+    }
+
+    // ---------------------------------------------------------------- 系统热点配置文件
+
+    /** 从热点配置文件里读 {名称, 密码, BSSID}；都读不到返回 null。 */
+    private static String[] readConfigFile() {
+        for (String path : CONFIG_FILES) {
+            String text = readFile(path);
+            if (text == null || text.isEmpty()) continue;
+            String ssid = firstMatch(text, new String[]{"<string name=\"SSID\">", "<string name=\"ssid\">", "ssid="});
+            String passphrase = firstMatch(
+                text,
+                new String[]{
+                    "<string name=\"Passphrase\">", "<string name=\"PreSharedKey\">", "<string name=\"PresharedKey\">",
+                    "passphrase=", "wpa_passphrase=", "psk=",
+                }
+            );
+            String bssid = stripQuotes(firstMatch(text, new String[]{"<string name=\"Bssid\">", "bssid="}));
+            if (ssid != null) return new String[]{stripQuotes(ssid), stripQuotes(passphrase), bssid};
+        }
+        return null;
+    }
+
+    /** 在配置文件文本里按给定标记取值（xml 的 `>值<`、或 `key=value` 一行）。 */
+    private static String firstMatch(String text, String[] markers) {
+        for (String marker : markers) {
+            int at = text.indexOf(marker);
+            if (at < 0) continue;
+            int start = at + marker.length();
+            int end;
+            if (marker.endsWith("=")) {
+                end = text.indexOf('\n', start);
+                if (end < 0) end = text.length();
+            } else {
+                end = text.indexOf('<', start);
+                if (end < 0) end = text.length();
+            }
+            String value = text.substring(start, Math.min(end, text.length())).trim();
+            if (!value.isEmpty()) return value;
+        }
+        return null;
+    }
+
+    // ---------------------------------------------------------------- 网卡硬件地址
+
+    /** 热点网卡的 MAC：先试给出来的网卡名，再按名字猜。读不到返回 null。 */
+    private static String hardwareAddress(String iface) {
+        if (iface != null) {
+            String mac = sysfsMac(iface);
+            if (usableMac(mac)) return norm(mac);
+        }
+        for (String name : candidateInterfaces()) {
+            String mac = sysfsMac(name);
+            if (usableMac(mac)) return norm(mac);
+        }
+        // sysfs 被 SELinux 挡住时，ip link 的输出里还有。
+        return ipLinkMac(iface);
+    }
+
+    /** /sys/class/net 下的网卡名，最像热点的排前面。 */
+    private static List<String> candidateInterfaces() {
+        List<String> names = new ArrayList<String>();
+        File[] entries = new File("/sys/class/net").listFiles();
+        if (entries == null) return names;
+        for (int round = -1; round < AP_PREFIXES.length; round++) {
+            String prefix = round < 0 ? null : AP_PREFIXES[round];
+            for (File entry : entries) {
+                String name = entry.getName();
+                if (names.contains(name)) continue;
+                String lower = name.toLowerCase();
+                boolean excluded = false;
+                for (String bad : NOT_AP_PREFIXES) {
+                    if (lower.startsWith(bad)) {
+                        excluded = true;
+                        break;
+                    }
+                }
+                if (excluded) continue;
+                // round = -1 那轮只收 ap/softap/swlan 这类名字，其它靠后面的前缀轮次。
+                boolean match = prefix == null
+                    ? lower.startsWith("ap") || lower.startsWith("softap") || lower.startsWith("swlan")
+                    : lower.startsWith(prefix);
+                if (match) names.add(name);
+            }
+        }
+        return names;
+    }
+
+    private static String sysfsMac(String iface) {
+        String text = readFile("/sys/class/net/" + iface + "/address");
+        return text == null ? null : text.trim();
+    }
+
+    /** `ip link` 里的 `link/ether aa:bb:cc:dd:ee:ff`。 */
+    private static String ipLinkMac(String iface) {
+        String output = exec("/system/bin/ip", "link", "show");
+        if (output == null) return null;
+        String current = null;
+        for (String line : output.split("\n")) {
+            String trimmed = line.trim();
+            int colon = trimmed.indexOf(':');
+            if (colon > 0 && trimmed.matches("^\\d+:\\s.*")) {
+                // 「2: wlan0: <BROADCAST,MULTICAST,UP> ...」
+                String head = trimmed.substring(colon + 1).trim();
+                int nameEnd = head.indexOf(':');
+                current = nameEnd > 0 ? head.substring(0, nameEnd).trim() : head.split("\\s+")[0];
+                // 带 @ 的写成 wlan0@ap0，取 @ 前面那段。
+                int at = current.indexOf('@');
+                if (at > 0) current = current.substring(0, at);
+                continue;
+            }
+            int ether = trimmed.indexOf("link/ether ");
+            if (ether < 0) continue;
+            String mac = trimmed.substring(ether + "link/ether ".length()).trim().split("\\s+")[0];
+            if (!usableMac(mac)) continue;
+            if (iface != null && iface.equals(current)) return norm(mac);
+            if (iface == null) return norm(mac);
+        }
+        return null;
+    }
+
+    // ---------------------------------------------------------------- 工具
+
+    private static String readFile(String path) {
+        FileInputStream in = null;
+        try {
+            File file = new File(path);
+            if (!file.isFile() || !file.canRead()) return null;
+            in = new FileInputStream(file);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int count;
+            int total = 0;
+            while ((count = in.read(buffer)) > 0) {
+                out.write(buffer, 0, count);
+                total += count;
+                if (total > 256 * 1024) break;
+            }
+            return new String(out.toByteArray(), UTF8);
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            closeQuietly(in);
+        }
+    }
+
+    private static String exec(String... command) {
+        Process process = null;
+        try {
+            process = new ProcessBuilder(command).redirectErrorStream(true).start();
+            InputStream in = process.getInputStream();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = in.read(buffer)) > 0) {
+                out.write(buffer, 0, count);
+                if (out.size() > 256 * 1024) break;
+            }
+            process.waitFor();
+            return new String(out.toByteArray(), UTF8);
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            if (process != null) process.destroy();
+        }
+    }
+
+    private static void closeQuietly(InputStream in) {
+        if (in == null) return;
+        try {
+            in.close();
+        } catch (Throwable ignored) {
+            // 忽略。
+        }
+    }
+
+    /** 像不像一块网卡的 MAC：6 组十六进制、不是占位值/全 0/全 F、不是组播。 */
+    private static boolean usableMac(String mac) {
+        if (mac == null) return false;
+        String text = mac.trim().toLowerCase();
+        if (!text.matches("[0-9a-f]{2}([:-][0-9a-f]{2}){5}")) return false;
+        String normalized = text.replace('-', ':');
+        if ("02:00:00:00:00:00".equals(normalized)
+            || "00:00:00:00:00:00".equals(normalized)
+            || "ff:ff:ff:ff:ff:ff".equals(normalized)) {
+            return false;
+        }
+        try {
+            if ((Integer.parseInt(normalized.substring(0, 2), 16) & 1) == 1) return false;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+        return true;
+    }
+
+    private static String norm(String mac) {
+        return mac.trim().toLowerCase().replace('-', ':');
+    }
+
+    /** `SoftApConfiguration` 的频段常量：1 = 2.4 GHz，2 = 5 GHz，3 = 6 GHz，4 = 60 GHz。 */
+    private static String bandText(Object value) {
+        if (!(value instanceof Integer)) return "-";
+        switch ((Integer) value) {
+            case 1:
+                return "2";
+            case 2:
+                return "5";
+            case 3:
+                return "6";
+            case 4:
+                return "60";
+            default:
+                return "-";
+        }
+    }
+
+    /** 老接口把频段放在隐藏字段 `apBand` 里（0 = 2.4 GHz，1 = 5 GHz）。 */
+    private static String bandLegacy(WifiConfiguration config) {
+        try {
+            java.lang.reflect.Field field = config.getClass().getField("apBand");
+            return field.getInt(config) == 1 ? "5" : "2";
+        } catch (Throwable t) {
+            return "-";
+        }
+    }
+
+    private static Object service(String name, String stub) throws Exception {
+        Object binder = Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, name);
+        if (!(binder instanceof IBinder)) return null;
+        return Class.forName(stub).getMethod("asInterface", IBinder.class).invoke(null, binder);
+    }
+
+    /** 按名字找无参方法并调用（参数形状按名字找，不依赖接口编号）。 */
+    private static Object call(Object target, String name) throws Exception {
+        for (Method method : target.getClass().getMethods()) {
+            if (name.equals(method.getName()) && method.getParameterTypes().length == 0) {
+                return method.invoke(target);
+            }
+        }
+        return null;
+    }
+
+    private static String text(Object value) {
+        if (!(value instanceof String)) return null;
+        String text = stripQuotes((String) value);
+        return text == null || text.isEmpty() || "<unknown ssid>".equals(text) ? null : text;
+    }
+
+    private static String stripQuotes(String value) {
+        if (value == null) return null;
+        String text = value.trim();
+        if (text.length() >= 2 && text.startsWith("\"") && text.endsWith("\"")) {
+            text = text.substring(1, text.length() - 1);
+        }
+        return text;
+    }
+
+    private static String base64(String text) {
+        return android.util.Base64.encodeToString(text.getBytes(UTF8), android.util.Base64.NO_WRAP);
+    }
+}

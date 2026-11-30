@@ -252,7 +252,14 @@ class LocalHotspotOwner private constructor(context: Context) {
             val passphrase = read.passphrase ?: return fail("读不到热点的口令")
             val hardware = hardwareAddress(interfaceName)
             val linkLocal = InterfaceAddresses.linkLocalMac(interfaceName)
-            val (bssid, macSource) = LocalHotspotRules.pickBssid(read.bssid, hardware, infoWatcher?.bssid, linkLocal)
+            val shell = ShellHotspotHolder.cached()
+            val (bssid, macSource) = LocalHotspotRules.pickBssid(
+                configBssid = read.bssid,
+                interfaceMac = hardware,
+                reportedBssid = infoWatcher?.bssid,
+                linkLocalMac = linkLocal,
+                shellBssid = shell?.bssid,
+            )
             InterfaceAddresses.crossCheck(MacText.of(hardware), linkLocal)?.let { log("热点网卡：$it") }
             val (frequency, frequencySource) = LocalHotspotRules.estimateFrequency(read.hint, infoWatcher?.frequencyMhz ?: 0)
             val hotspot = LocalHotspot(ip, name, bssid, passphrase, frequency, interfaceName, macSource, frequencySource, read.security)
@@ -328,6 +335,8 @@ class LocalHotspotOwner private constructor(context: Context) {
         before = snapshot()
         infoWatcher?.reset()
         infoWatcher?.register()
+        // 顺手让本机 ADB 那条线去读热点信息：系统给的热点名/口令在新车机上常常是空的，那边能补上。
+        ShellHotspotHolder.source?.prefetch()
         val stationOn = stationEnabled()
         if (stationOn) stationNote = true
         note("向系统申请本地热点（车机 WiFi ${if (stationOn) "开着，当前连接 ${stationFrequency()} MHz" else "关着"}）")
@@ -457,9 +466,33 @@ class LocalHotspotOwner private constructor(context: Context) {
         val bssid: String?,
         val security: HotspotSecurity,
         val hint: HotspotBandHint?,
-    )
+    ) {
+        /**
+         * 系统没给的字段，用本机 ADB（shell 身份）读到的补上：安卓 11 起普通应用读系统热点配置被 `NETWORK_SETTINGS`
+         * 拦住，[ssid]、[passphrase] 都是空，读网卡 MAC 也一律给 `02:00:00:00:00:00`，靠系统这条路读不到东西。
+         */
+        fun withShell(shell: ShellHotspot?): ReservationInfo {
+            if (shell == null) return this
+            val mergedName = LocalHotspotRules.networkName(ssid)?.let { ssid } ?: shell.networkName
+            val mergedPassphrase = passphrase?.takeIf { it.isNotEmpty() } ?: shell.passphrase
+            val mergedSecurity = if (security == HotspotSecurity.UNKNOWN && !mergedPassphrase.isNullOrEmpty()) {
+                HotspotSecurity.OK
+            } else {
+                security
+            }
+            return ReservationInfo(
+                ssid = mergedName,
+                passphrase = mergedPassphrase,
+                bssid = bssid ?: shell.bssid,
+                security = mergedSecurity,
+                hint = hint ?: shell.band?.let { HotspotBandHint(it, 0) },
+            )
+        }
+    }
 
-    private fun readReservation(held: Any): ReservationInfo {
+    private fun readReservation(held: Any): ReservationInfo = readSystemReservation(held).withShell(ShellHotspotHolder.cached())
+
+    private fun readSystemReservation(held: Any): ReservationInfo {
         val unknown = ReservationInfo(null, null, null, HotspotSecurity.UNKNOWN, null)
         // 只有安卓 8.0 起才会拿到系统给的热点。
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return unknown

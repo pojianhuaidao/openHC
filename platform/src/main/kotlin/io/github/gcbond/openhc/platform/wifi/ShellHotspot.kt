@@ -1,0 +1,59 @@
+package io.github.gcbond.openhc.platform.wifi
+
+/**
+ * 以 shell 身份（车机本机的网络 ADB：`127.0.0.1:5555`，由应用自己的 ADB 钥匙认证）读到的热点信息。
+ *
+ * 为什么需要这一层：安卓 11 起普通应用既读不到系统热点配置（`NETWORK_SETTINGS` 签名权限），也读不到网卡 MAC
+ * （`WifiInfo` / `NetworkInterface` 都给 `02:00:00:00:00:00`，`/sys/class/net/*/address` 对应用域 `permission denied`）。
+ * 而 `shell` 身份两样都能读：`IWifiManager.getSoftApConfiguration()` 不报权限错，`/sys/class/net/<网卡>/address`
+ * 也能直接读。车机本机的网络 ADB 默认开着（`init` 里 `setprop service.adb.tcp.port 5555`），所以这条路不 root 也能走。
+ *
+ * 只读，不改车机的任何设置；热点名和密码不打日志（[toString] 只写有/没有）。
+ */
+class ShellHotspot(
+    val networkName: String? = null,
+    val passphrase: String? = null,
+    val bssid: String? = null,
+    val interfaceName: String? = null,
+    val band: WifiBand? = null,
+    /** 读到的通道（系统热点接口、热点配置文件、网卡、`dumpsys`），日志用。 */
+    val source: String = "",
+) {
+    /** 什么都没读到。 */
+    val isEmpty: Boolean get() = networkName == null && bssid == null
+
+    override fun toString(): String = buildString {
+        append("ShellHotspot(")
+        append(source.ifEmpty { "未知通道" })
+        append("，名称").append(if (networkName == null) "没有" else "有")
+        append("，口令").append(if (passphrase.isNullOrEmpty()) "没有" else "有")
+        append("，BSSID ").append(MacText.mask(bssid))
+        interfaceName?.let { append("，网卡 ").append(it) }
+        band?.let { append("，").append(it.label) }
+        append(")")
+    }
+}
+
+/**
+ * shell 身份读热点信息的来源。实现在 `app` 模块（经本机网络 ADB 跑 [ShellHotspotProbe] 那个小程序），
+ * 平台层只管用；没装实现（例如单元测试、或车主关掉了这条路）就是 null，一切照旧走原来的通道。
+ */
+interface ShellHotspotSource {
+    /** 最近一次读到的结果，不阻塞（热点就绪要得急，不能在等 ADB 上卡住连接）。 */
+    fun cached(): ShellHotspot?
+
+    /** 现在读一次（会阻塞，几秒；车机还没授权时可能更久）。读不到返回 null。 */
+    fun read(): ShellHotspot?
+
+    /** 后台读一次更新 [cached]；已经在读就不重复起。 */
+    fun prefetch() = Unit
+}
+
+/** 进程内唯一的 shell 读取来源，由 `HiCarApp` 在启动时装上。 */
+object ShellHotspotHolder {
+    @Volatile
+    var source: ShellHotspotSource? = null
+
+    /** 不阻塞地取最近一次结果；没装来源就是 null。 */
+    fun cached(): ShellHotspot? = source?.cached()
+}

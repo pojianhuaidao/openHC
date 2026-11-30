@@ -84,6 +84,14 @@ class WirelessPreferences(context: Context) {
         set(value) = prefs.edit { putString(KEY_CAR_HOTSPOT_CHANNEL, value) }
 
     /**
+     * 允许经车机本机的网络 ADB（shell 身份）去读热点名称、密码、BSSID。默认开：新系统里普通应用读不到这些，不开就永远是空的。
+     * 关掉后只用已经授权过的钥匙，不弹「允许调试吗」。
+     */
+    var carHotspotShell: Boolean
+        get() = prefs.getBoolean(KEY_CAR_HOTSPOT_SHELL, true)
+        set(value) = prefs.edit { putBoolean(KEY_CAR_HOTSPOT_SHELL, value) }
+
+    /**
      * 下一次无线连接用的车机自带热点；没选这种方式、又读不到车机热点时为 null。
      *
      * 设置里填了名称和密码就用填的；没填就直接读车机系统里保存的热点配置（[CarHotspotAutoReader]，只读不改车机设置），
@@ -196,6 +204,7 @@ class WirelessPreferences(context: Context) {
         private const val KEY_CAR_HOTSPOT_5G = "car_hotspot_5g"
         private const val KEY_CAR_HOTSPOT_BSSID = "car_hotspot_bssid"
         private const val KEY_CAR_HOTSPOT_CHANNEL = "car_hotspot_channel"
+        private const val KEY_CAR_HOTSPOT_SHELL = "car_hotspot_shell"
         private const val KEY_CONNECT_ON_BLUETOOTH = "connect_on_bluetooth"
         private const val KEY_AUTO_RECONNECT = "auto_reconnect"
         private const val KEY_KNOWN_PHONES = "known_phones"

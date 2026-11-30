@@ -37,7 +37,7 @@ internal object CarHotspotAutoReader {
             reading = true
         }
         Thread({
-            val result = runCatching { SoftApConfigReader.read(app) }.getOrNull()
+            val result = runCatching { SoftApConfigReader.read(app, allowBlockingShell = true) }.getOrNull()
             synchronized(lock) {
                 cached = result
                 cachedAt = SystemClock.elapsedRealtime()

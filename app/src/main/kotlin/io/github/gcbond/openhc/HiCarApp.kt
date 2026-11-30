@@ -7,10 +7,12 @@ import io.github.gcbond.openhc.diagnostics.LogRecorder
 import io.github.gcbond.openhc.settings.CarHotspotAutoReader
 import io.github.gcbond.openhc.settings.WirelessPreferences
 import io.github.gcbond.openhc.startup.BootStart
+import io.github.gcbond.openhc.platform.wifi.ShellHotspotHolder
 import io.github.gcbond.openhc.startup.ProjectionSurfacer
 import io.github.gcbond.openhc.wireless.LePairingNames
 import io.github.gcbond.openhc.wifi.CarHotspotAuto
 import io.github.gcbond.openhc.wifi.ScanPause
+import io.github.gcbond.openhc.wifi.ShellHotspotProbe
 import io.github.gcbond.openhc.wifi.createCarHotspotAuto
 import io.github.gcbond.openhc.wifi.createScanPause
 import io.github.gcbond.openhc.wireless.WirelessController
@@ -72,6 +74,12 @@ class HiCarApp : Application() {
         carHotspotAuto.recover("应用启动")
         // 无线方式选了「车机自带热点」、设置里又没填全名称密码：先把车机热点读进缓存，连接时不用等。
         val wirelessPrefs = WirelessPreferences(this)
+        // 热点名称、密码、BSSID 的「本机 ADB（shell 身份）」来源：安卓 11 起普通应用读系统热点配置和网卡 MAC 都被拦住，
+        // 只能靠本机网络 ADB 以 shell 身份去读。车机没授权过时，车主在设置页里开一次「允许调试」就会弹框。
+        ShellHotspotHolder.source = ShellHotspotProbe(this) { wirelessPrefs.carHotspotShell }
+        if (wirelessPrefs.carHotspotShell) {
+            ShellHotspotHolder.source?.prefetch()
+        }
         if (wirelessPrefs.carHotspot &&
             (wirelessPrefs.carHotspotName.isEmpty() || wirelessPrefs.carHotspotPassword.isEmpty())
         ) {
