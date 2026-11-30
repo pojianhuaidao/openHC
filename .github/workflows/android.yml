@@ -56,6 +56,41 @@ jobs:
           # 同时放到 AGP 默认位置，作为其他任务的兜底。
           cp "${ks}" "${HOME}/.android/debug.keystore"
           echo "已使用固定调试签名密钥，后续包可直接覆盖安装"
+      - name: 恢复正式签名密钥（Release 包）
+        id: signing
+        env:
+          # 正式签名密钥（PKCS12）的 Base64 与密码，只放 secret，不进仓库。
+          # 本地留档：D:\project\openHC\output\signing\（已 gitignore）。
+          HICAR_KEYSTORE_BASE64: ${{ secrets.HICAR_KEYSTORE_BASE64 }}
+          HICAR_STORE_PASSWORD: ${{ secrets.HICAR_STORE_PASSWORD }}
+          HICAR_KEY_ALIAS: ${{ secrets.HICAR_KEY_ALIAS }}
+          HICAR_KEY_PASSWORD: ${{ secrets.HICAR_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HICAR_KEYSTORE_BASE64}" ]; then
+            echo "::warning::没有配置 secret HICAR_KEYSTORE_BASE64，本次不出正式签名包，只出调试包。"
+            echo "have_release_signing=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          dir="${RUNNER_TEMP}/hicar-release-sign"
+          mkdir -p "$dir"
+          ks="${dir}/hicar-release.jks"
+          # secret 可能带入换行/空白，先清干净再解码。
+          printf '%s' "${HICAR_KEYSTORE_BASE64}" | tr -d '\r\n\t ' | base64 -d > "${ks}"
+          chmod 600 "${ks}"
+          props="${dir}/release-signing.properties"
+          {
+            printf 'storeFile=%s\n' "${ks}"
+            printf 'storePassword=%s\n' "${HICAR_STORE_PASSWORD}"
+            printf 'keyAlias=%s\n' "${HICAR_KEY_ALIAS}"
+            printf 'keyPassword=%s\n' "${HICAR_KEY_PASSWORD}"
+          } > "${props}"
+          chmod 600 "${props}"
+          keytool -list -keystore "${ks}" -storepass "${HICAR_STORE_PASSWORD}" | grep -i "${HICAR_KEY_ALIAS}"
+          # app/build.gradle.kts 用这个变量定位签名配置。
+          echo "HICAR_SIGNING=${props}" >> "$GITHUB_ENV"
+          echo "have_release_signing=1" >> "$GITHUB_OUTPUT"
+          echo "已使用正式签名密钥，本次出 release 正式包"
       - name: 注入连接参数 hicar-identity.json
         id: identity
         run: |
@@ -87,91 +122,42 @@ jobs:
           # app/build.gradle.kts 会校验这个目录里只能有 hicar-identity.json
           echo "HICAR_IDENTITY_DIR=${dir}" >> "$GITHUB_ENV"
           echo "have_identity=1" >> "$GITHUB_OUTPUT"
-      - name: 检查并构建调试包
-        run: ./gradlew --console=plain check assembleDebug
+      - name: 检查并构建安装包（调试 + 正式）
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.signing.outputs.have_release_signing }}" = "1" ]; then
+            ./gradlew --console=plain check assembleDebug assembleRelease
+          else
+            ./gradlew --console=plain check assembleDebug
+          fi
       - name: 打印安装包签名指纹（覆盖安装的前提）
         run: |
           set -euo pipefail
-          apk=app/build/outputs/apk/debug/app-debug.apk
           sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           apksigner=$(ls -1 "$sdk"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1 || true)
           if [ -z "${apksigner}" ]; then
             echo "::warning::没找到 apksigner，跳过签名指纹"
             exit 0
           fi
-          "$apksigner" verify --print-certs "$apk" | grep -iE "certificate SHA-256 digest"
-      - name: 校验连接参数确实打进了 APK（内容级）
+          for apk in app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release.apk; do
+            [ -f "$apk" ] || continue
+            echo "== $apk"
+            "$apksigner" verify --print-certs "$apk" | grep -iE "certificate SHA-256 digest"
+          done
+      - name: 校验连接参数确实打进了安装包（内容级）
         if: steps.identity.outputs.have_identity == '1'
         run: |
           set -euo pipefail
-          apk=app/build/outputs/apk/debug/app-debug.apk
-          test -f "$apk" || { echo "::error::没有找到 $apk"; exit 1; }
-          # 只看条目名不够：条目在、内容坏（缺字段、Base64 长度不一致）装上照样连不上。
-          # 这里按 app 侧 IdentityAssets.parse 的规则把包内那一份真解一遍；只打印结论与短哈希，不打印内容。
-          python3 - "$apk" <<'PY'
-          import base64
-          import hashlib
-          import json
-          import os
-          import re
-          import sys
-          import zipfile
-
-          apk = sys.argv[1]
-          name = "assets/hicar-identity.json"
-          with zipfile.ZipFile(apk) as z:
-              if name not in z.namelist():
-                  sys.exit("::error::APK 里没有 " + name + "，连接参数没有打进去")
-              raw = z.read(name)
-          if len(raw) > 64 * 1024:
-              sys.exit("::error::" + name + " 超过 64 KB")
-          try:
-              data = json.loads(raw.decode("utf-8-sig").strip())
-          except json.JSONDecodeError as exc:
-              sys.exit("::error::" + name + " 不是合法 JSON：" + str(exc))
-          if data.get("format") != 1:
-              sys.exit("::error::format 必须是 1，实际 " + repr(data.get("format")))
-          host = data.get("host") or {}
-          keys = data.get("nearbyKeys") or {}
-          auth = data.get("authService") or {}
-          if not re.fullmatch(r"[0-9A-Fa-f]{6}", str(host.get("modelId", ""))):
-              sys.exit("::error::host.modelId 必须是 6 位十六进制")
-          if not re.fullmatch(r"[0-9A-Fa-f]{2}", str(host.get("subModelId", ""))):
-              sys.exit("::error::host.subModelId 必须是 2 位十六进制")
-          lengths = []
-          for key in ("rootKey", "constA", "constB"):
-              try:
-                  lengths.append(len(base64.b64decode(str(keys.get(key, "")), validate=True)))
-              except Exception:
-                  sys.exit("::error::nearbyKeys." + key + " 不是合法 Base64")
-          if len(set(lengths)) != 1 or lengths[0] < 5:
-              sys.exit("::error::rootKey/constA/constB 长度必须相同且不少于 5 字节，实际 " + repr(lengths))
-          for key in ("brand", "deviceName"):
-              if not str(host.get(key, "")).strip():
-                  sys.exit("::error::host." + key + " 不能为空")
-          for key in ("packageName", "serviceType", "envelopeVersion"):
-              if not str(auth.get(key, "")).strip():
-                  sys.exit("::error::authService." + key + " 不能为空")
-          digest = hashlib.sha256(raw).hexdigest()
-          print("APK 里的连接参数可用：%d 字节，sha256 %s" % (len(raw), digest[:12]))
-          print("车身 %s%s / %s，密钥 %d 字节 ×3"
-                % (host["modelId"].upper(), host["subModelId"].upper(), host["deviceName"], lengths[0]))
-          with open("app/build.gradle.kts", encoding="utf-8") as f:
-              gradle = f.read()
-          version_name = re.search(r'versionName\s*=\s*"([^"]+)"', gradle)
-          version_code = re.search(r'versionCode\s*=\s*(\d+)', gradle)
-          info = [
-              "版本 %s（%s）" % (version_name.group(1) if version_name else "?", version_code.group(1) if version_code else "?"),
-              "提交 %s" % os.environ.get("GITHUB_SHA", "?"),
-              "构建 run %s" % os.environ.get("GITHUB_RUN_ID", "?"),
-              "APK 大小 %d 字节" % os.path.getsize(apk),
-              "连接参数 %d 字节，sha256 %s" % (len(raw), digest),
-          ]
-          with open("app/build/outputs/apk/debug/BUILD_INFO.txt", "w", encoding="utf-8") as f:
-              f.write("\n".join(info) + "\n")
-          print("已写入 BUILD_INFO.txt：" + " / ".join(info[:3]))
-          PY
-          ls -l "$apk"
+          debug_apk=app/build/outputs/apk/debug/app-debug.apk
+          test -f "$debug_apk" || { echo "::error::没有找到 $debug_apk"; exit 1; }
+          python3 tools/verify_apk_identity.py "$debug_apk"
+          release_apk=app/build/outputs/apk/release/app-release.apk
+          if [ -f "$release_apk" ]; then
+            python3 tools/verify_apk_identity.py "$release_apk"
+          else
+            echo "::warning::没有正式包（未配置正式签名），跳过 release 校验"
+          fi
+          ls -l "$debug_apk"
       - name: 上传 APK
         uses: actions/upload-artifact@v4
         with:
@@ -181,14 +167,57 @@ jobs:
             app/build/outputs/apk/debug/BUILD_INFO.txt
           if-no-files-found: error
           retention-days: 30
-      - name: 打 tag 时发布 Release
-        if: startsWith(github.ref, 'refs/tags/') && steps.identity.outputs.have_identity == '1'
+      - name: 上传正式包
+        if: steps.signing.outputs.have_release_signing == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: hicar-release-${{ github.sha }}
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/release/BUILD_INFO.txt
+          if-no-files-found: error
+          retention-days: 30
+      - name: 整理发布文件
+        if: steps.signing.outputs.have_release_signing == '1'
+        id: dist
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          short="$(git rev-parse --short=7 HEAD)"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            name="hicar-${GITHUB_REF_NAME}-${short}.apk"
+          else
+            name="hicar-release-latest.apk"
+          fi
+          cp app/build/outputs/apk/release/app-release.apk "dist/${name}"
+          cp app/build/outputs/apk/release/BUILD_INFO.txt dist/BUILD_INFO.txt
+          echo "apk_name=${name}" >> "$GITHUB_OUTPUT"
+          ls -l dist
+      - name: 打 tag 时发布正式 Release
+        if: startsWith(github.ref, 'refs/tags/') && steps.identity.outputs.have_identity == '1' && steps.signing.outputs.have_release_signing == '1'
         uses: softprops/action-gh-release@v2
         with:
+          name: ${{ github.ref_name }}
           files: |
-            app/build/outputs/apk/debug/app-debug.apk
-            app/build/outputs/apk/debug/BUILD_INFO.txt
+            dist/${{ steps.dist.outputs.apk_name }}
+            dist/BUILD_INFO.txt
           generate_release_notes: true
+          fail_on_unmatched_files: true
+      - name: 推送到 main 时更新滚动 Release（最新构建）
+        if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.signing.outputs.have_release_signing == '1'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-build
+          name: 最新构建（滚动发布）
+          prerelease: true
+          body: |
+            每次推送到 main 自动覆盖本页安装包，直接下载 `hicar-release-latest.apk` 即可。
+
+            - 提交：${{ github.sha }}
+            - 构建：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          files: |
+            dist/${{ steps.dist.outputs.apk_name }}
+            dist/BUILD_INFO.txt
           fail_on_unmatched_files: true
       - name: 没有连接参数时判定失败
         if: steps.identity.outputs.have_identity != '1'
