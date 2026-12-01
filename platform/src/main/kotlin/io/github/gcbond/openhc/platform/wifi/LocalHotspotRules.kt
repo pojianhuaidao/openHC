@@ -551,6 +551,9 @@ object LocalHotspotRules {
      * （多数系统不给），其次系统回报的热点信息（安卓 13 起，[reportedBssid]），再次热点网卡的硬件地址（新系统对普通应用
      * 常常给不出），再次由热点网卡 IPv6 链路本地地址反推的（[linkLocalMac]）；都没有用占位值 [MacText.PLACEHOLDER]。
      * 有车主在安卓 13 车机上实测：手机按 BSSID 精确找网，占位值找不到。
+     *
+     * 注意：车机自带热点写连接串已经改成只下发系统真值（见 `CarHotspot`），不再用本方法兜底推测值；
+     * 本方法现在只留作诊断和旧调用点参考，不要再拿它给连接串补 IPv6 反推值或占位值。
      */
     fun pickBssid(
         configBssid: String?,
