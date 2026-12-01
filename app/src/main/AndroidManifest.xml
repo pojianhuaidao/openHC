@@ -161,5 +161,23 @@
                 <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
             </intent-filter>
         </receiver>
+
+        <!--
+            检查更新的闹钟到点叫醒本应用（每天一次，见 update.UpdateScheduler）：只接本应用自己排的闹钟，不导出。
+        -->
+        <receiver
+            android:name=".update.UpdateAlarmReceiver"
+            android:exported="false" />
+
+        <!-- 下载到缓存的新版本安装包交给系统安装器读：只开放 cache/update/ 这一个目录，不导出。 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 </manifest>

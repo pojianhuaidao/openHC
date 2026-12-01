@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 设置页「关于」一组：版本、自动检查更新、手动检查更新、下载安装。 -->
+<resources>
+    <string name="about_group">关于</string>
+
+    <string name="about_app_title">OpenHC · HiCar</string>
+    <string name="about_version">版本 %1$s（%2$d，%3$s）</string>
+    <string name="about_source">更新来源 %1$s</string>
+    <string name="about_source_hint">更新只从上面这个仓库的最新发布里取，不连别的服务器。</string>
+
+    <string name="about_auto_check">每天自动检测更新</string>
+    <string name="about_auto_check_summary">每 24 小时看一眼 GitHub 上的最新发布，发现新版本会发通知</string>
+
+    <string name="about_check_title">检查更新</string>
+    <string name="about_check_help">从 %1$s 的最新发布里读版本号，比当前版本新就提示下载安装。检查会联网，失败不影响投屏功能。</string>
+    <string name="about_check_button">检查更新</string>
+    <string name="about_checking">正在检查…</string>
+    <string name="about_never_checked">还没检查过</string>
+    <string name="about_checked_at">上次检查 %1$s</string>
+    <string name="about_status_new">发现新版本 %1$s，上次检查 %2$s</string>
+    <string name="about_status_latest">已是最新版本 %1$s，上次检查 %2$s</string>
+    <string name="about_check_busy">另一次检查正在进行，稍等</string>
+    <string name="about_up_to_date">已是最新版本</string>
+    <string name="about_new_version">发现新版本 %1$s（当前 %2$s）</string>
+    <string name="about_release_note">发布于 %1$s，安装包 %2$s</string>
+
+    <string name="about_install_button">下载并安装 %1$s</string>
+    <string name="about_downloading">正在下载安装包…</string>
+    <string name="about_need_permission">要先允许「安装未知应用」，点这里去打开</string>
+    <string name="about_install_started">已交给系统安装器，按提示装完就好</string>
+    <string name="about_download_failed">下载安装失败：%1$s</string>
+
+    <string name="about_skip_button">忽略这个版本</string>
+    <string name="about_skipped">已忽略 %1$s，不再提醒</string>
+
+    <string name="about_notify_channel">更新提醒</string>
+    <string name="about_notify_title">发现新版本 %1$s</string>
+    <string name="about_notify_text">打开 OpenHC，在「设置 → 关于」里下载安装</string>
+</resources>

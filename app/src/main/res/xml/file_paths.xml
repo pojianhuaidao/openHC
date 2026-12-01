@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 给系统安装器开放的范围：只有缓存里下载新版本的那一个目录。 -->
+<paths>
+    <cache-path name="update" path="update/" />
+</paths>

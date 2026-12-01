@@ -9,6 +9,7 @@ import io.github.gcbond.openhc.settings.WirelessPreferences
 import io.github.gcbond.openhc.startup.BootStart
 import io.github.gcbond.openhc.platform.wifi.ShellHotspotHolder
 import io.github.gcbond.openhc.startup.ProjectionSurfacer
+import io.github.gcbond.openhc.update.UpdateScheduler
 import io.github.gcbond.openhc.wireless.LePairingNames
 import io.github.gcbond.openhc.wifi.CarHotspotAuto
 import io.github.gcbond.openhc.wifi.ScanPause
@@ -85,6 +86,8 @@ class HiCarApp : Application() {
         ) {
             CarHotspotAutoReader.warmUp(this)
         }
+        // 检查更新：把「每天一次」的闹钟接上（重启会清掉闹钟，这里补），离上次检查已超过一天就当场查一次。
+        UpdateScheduler.ensureScheduled(this)
     }
 
     private companion object {
