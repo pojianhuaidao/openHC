@@ -44,7 +44,8 @@ internal fun pendingSettingsSnapshot(context: Context, settings: AppSettings): M
             PendingSetting.AUDIO_DELAY -> audio.delayMillis.toString()
             PendingSetting.NAVIGATION_STREAM -> audio.navigationStream.toString()
             PendingSetting.MEDIA_STREAM -> audio.mediaStream.toString()
-            PendingSetting.WIRELESS_MODE -> "${wireless.wifiDirect}/${wireless.carHotspot}"
+            // 无线方式已写死为车机自带热点，不再有可切换的取值，重启生效提示里给固定文案。
+            PendingSetting.WIRELESS_MODE -> "车机自带热点"
             PendingSetting.CAR_HOTSPOT_NAME -> wireless.carHotspotName
             PendingSetting.CAR_HOTSPOT_PASSWORD -> wireless.carHotspotPassword
             PendingSetting.CAR_HOTSPOT_BAND -> wireless.carHotspotFiveGhz.toString()

@@ -9,6 +9,7 @@
 
     <string name="settings_wireless_wired_only_summary">关掉无线，只能插线用</string>
     <string name="settings_wireless_mode_summary">连不上或画面卡，就换一种试试</string>
+    <string name="settings_wireless_mode_fixed_summary">本版固定走这条路，不能换</string>
     <string name="settings_wireless_mode_hotspot_text">默认，不用设置；车机原来的 WiFi 会断</string>
     <string name="settings_wireless_mode_direct_text">车机原来的 WiFi 不断</string>
     <string name="settings_wireless_mode_car_text">最流畅，要填车机热点名和密码</string>

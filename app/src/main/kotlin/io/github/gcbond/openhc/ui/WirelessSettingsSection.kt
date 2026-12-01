@@ -44,10 +44,6 @@ internal class WirelessSettingsState(context: Context) {
         private set
     var connectOnBluetooth by mutableStateOf(prefs.connectOnBluetooth)
         private set
-    var wifiDirect by mutableStateOf(prefs.wifiDirect)
-        private set
-    var carHotspot by mutableStateOf(prefs.carHotspot)
-        private set
     var carHotspotName by mutableStateOf(prefs.carHotspotName)
         private set
     var carHotspotPassword by mutableStateOf(prefs.carHotspotPassword)
@@ -63,14 +59,6 @@ internal class WirelessSettingsState(context: Context) {
         wiredOnly = value
         prefs.wiredOnly = value
         controller?.onWiredOnlyChanged()
-    }
-
-    /** 无线方式：0 车机开热点、1 直连、2 车机自带热点。下一次无线连接生效，正在进行的连接照旧。 */
-    fun changeWirelessMode(mode: Int) {
-        wifiDirect = mode == 1
-        carHotspot = mode == 2
-        prefs.wifiDirect = wifiDirect
-        prefs.carHotspot = carHotspot
     }
 
     fun changeCarHotspotName(value: String) {
@@ -137,45 +125,33 @@ internal fun ConnectOnBluetoothSetting(state: WirelessSettingsState) {
     )
 }
 
-/** 无线方式（默认车机开热点）：「5 GHz 直连」是试验功能；系统不支持时不显示这一行。 */
+/**
+ * 无线方式固定为「车机自带热点」：本定制版只留这一条路，车机开热点与 5 GHz 直连都已裁掉，
+ * 界面上不再给切换入口，只把这条路自己的设置（热点名、密码、BSSID、信道、自动打开、扫描暂停）摆出来。
+ */
 @Composable
 internal fun WirelessModeSetting(state: WirelessSettingsState) {
-    if (!WirelessPreferences.wifiDirectSupported) return
     CardChoiceRow(
         title = stringResource(R.string.settings_wireless_mode),
-        summary = stringResource(R.string.settings_wireless_mode_summary),
+        summary = stringResource(R.string.settings_wireless_mode_fixed_summary),
         options = listOf(
-            CardOption(stringResource(R.string.settings_wireless_mode_hotspot), stringResource(R.string.settings_wireless_mode_hotspot_text)),
-            CardOption(stringResource(R.string.settings_wireless_mode_direct), stringResource(R.string.settings_wireless_mode_direct_text)),
-            CardOption(stringResource(R.string.settings_wireless_mode_car), stringResource(R.string.settings_wireless_mode_car_text)),
+            CardOption(
+                stringResource(R.string.settings_wireless_mode_car),
+                stringResource(R.string.settings_wireless_mode_car_text),
+            ),
         ),
-        selected = when {
-            state.carHotspot -> 2
-            state.wifiDirect -> 1
-            else -> 0
-        },
-        description = stringResource(R.string.settings_wireless_mode_hint),
-        // 选中的方式自己的设置放在卡片下面的面板里（见 CardChoiceRow）。
-        detail = { mode ->
-            when (mode) {
-                1 -> {
-                    {
-                        DetailNote(stringResource(R.string.settings_wireless_mode_direct_note), warn = true)
-                        ScanPauseSetting()
-                    }
-                }
-                2 -> {
-                    {
-                        DetailNote(stringResource(R.string.settings_wireless_mode_car_note))
-                        CarHotspotFields(state)
-                        CarHotspotAutoSetting()
-                        ScanPauseSetting()
-                    }
-                }
-                else -> null
+        selected = 0,
+        // 这条方式自己的设置放在卡片下面的面板里（见 CardChoiceRow）。
+        detail = {
+            {
+                DetailNote(stringResource(R.string.settings_wireless_mode_car_note))
+                CarHotspotFields(state)
+                CarHotspotAutoSetting()
+                ScanPauseSetting()
             }
         },
-    ) { state.changeWirelessMode(it) }
+        onSelect = { },
+    )
 }
 
 

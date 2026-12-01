@@ -31,26 +31,24 @@ class WirelessPreferences(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_CONNECT_ON_BLUETOOTH, value) }
 
     /**
-     * 无线方式选「WiFi 直连」（默认关，即车机开热点；试验）：手机认证通过后车机建 WiFi 直连组让手机加入、不开本地热点，
-     * 优先 5 GHz。下一次无线连接生效（见 [usesWifiDirect]）。
+     * WiFi 直连已从本定制版裁掉：恒为 false。
+     *
+     * 旧版本存下的 [KEY_WIFI_DIRECT] 不再读取——老用户身上残留的直连设置会让第一次连接走去直连组，
+     * 车机 WiFi 关着时必然失败，与本定制版「只走车机自带热点」相反。
      */
-    var wifiDirect: Boolean
-        get() = prefs.getBoolean(KEY_WIFI_DIRECT, false)
-        set(value) = prefs.edit { putBoolean(KEY_WIFI_DIRECT, value) }
+    val wifiDirect: Boolean get() = false
 
-    /** 下一次无线连接真的走 WiFi 直连：选了直连（没选车机自带热点），而且系统支持（[wifiDirectSupported]）。 */
-    val usesWifiDirect: Boolean get() = wifiDirect && !carHotspot && wifiDirectSupported
+    /** 直连组已裁掉，恒为 false。无线连接只走车机自带热点这一条路。 */
+    val usesWifiDirect: Boolean get() = false
 
     /**
-     * 无线方式选「车机自带热点」（本定制版默认开）：车主先在车机设置里打开车机自带的热点，HiCar 不开本地热点，
-     * 用车主填的热点名、密码和频段（[carHotspotSettings]）。和 [wifiDirect] 二选一，设置页保证只开一个。
+     * 无线方式写死为「车机自带热点」：恒为 true，界面与代码都不再提供别的路。
      *
-     * 上游 0.3.0 把这里改成默认关，老用户身上没有这个键，于是落到「车机自己开本地热点」：车机系统热点开着时
-     * 必然开热点失败，还会提示车主去关掉系统热点，与本定制版「只用系统自带热点」相反，所以默认值恢复为开。
+     * 车主先在车机设置里打开车机自带的热点，HiCar 不开本地热点，用 [carHotspotSettings] 给出的热点名、密码和频段。
+     * 车机开热点（本地热点）与 WiFi 直连两条路已裁掉，旧版本存下的 [KEY_CAR_HOTSPOT] 值不再读取：
+     * 否则老用户身上关着的键会让连接落到车机自开热点，车机系统热点开着时必然开热点失败。
      */
-    var carHotspot: Boolean
-        get() = prefs.getBoolean(KEY_CAR_HOTSPOT, true)
-        set(value) = prefs.edit { putBoolean(KEY_CAR_HOTSPOT, value) }
+    val carHotspot: Boolean get() = true
 
     /** 车机自带热点的名称（车主填的，原样）。 */
     var carHotspotName: String
