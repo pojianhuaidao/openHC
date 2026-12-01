@@ -354,6 +354,10 @@ class WirelessReceiverSession internal constructor(
                 close(ep, out)
                 when {
                     phoneOnWifi -> diag(SessionLayer.SESSION, "蓝牙控制通道被手机关闭（WiFi 已接上，会话继续）", out)
+                    // 连接串已经发给手机、车机热点也开着：手机这时候关蓝牙是它自己的流程（实车三次都是拿到连接串约
+                    // 20 秒后关掉）。这里若跟着结束会话，热点会被撤、控制端口会被关，手机随后即使去连也没有目标了，
+                    // 日志里只剩「手机没连上」。所以有连接串就留着会话等它连端口，并给出一段接入宽限。
+                    connectionInfoSent -> keepWaitingPhone(nowMillis, out)
                     reconnect != null && !authSucceeded -> finish(
                         WirelessEndReason.ReconnectFailed(if (awaitingPhone) "手机上没确认（关了连接）" else "手机关了蓝牙控制通道"),
                         nowMillis, out,
@@ -377,6 +381,28 @@ class WirelessReceiverSession internal constructor(
                 finish(WirelessEndReason.Failed(WirelessStep.WIFI_NETWORK, "车机的 WiFi 网络没了"), nowMillis, out)
             }
         }
+    }
+
+    /**
+     * 连接串已经发给手机，手机却先把蓝牙控制通道关了：会话和热点都留着，等它去连车机 WiFi 上的控制端口。
+     *
+     * 为什么不能当场结束：实车三次日志里，手机从拿到连接串到关蓝牙都稳定在 20 秒上下（手机自己的流程），
+     * 而这时 [joinDeadline] 还剩一半多的时间没走完。旧逻辑在蓝牙一关就按 BLUETOOTH 失败收尾，热点随即被撤、
+     * 控制端口被关，手机随后真去连也连不到目标了——日志里只剩「手机没连上」，看不出是它自己放弃还是被我们撤了台子。
+     *
+     * 这里把 [joinDeadline] 往后顺延 [WirelessTimeouts.phoneJoinGraceMillis]（在剩余时间上加，不覆盖），
+     * 让手机把蓝牙收起来到开始连 WiFi 的这段空档不算进它的连网时间。超时判定仍在 [onTick] 里，不会无限等。
+     */
+    private fun keepWaitingPhone(nowMillis: Long, out: Out) {
+        val left = joinDeadline?.let { it - nowMillis }?.coerceAtLeast(0L) ?: 0L
+        val grace = config.timeouts.phoneJoinGraceMillis
+        joinDeadline = nowMillis + left + grace
+        diag(
+            SessionLayer.SESSION,
+            "蓝牙控制通道被手机关闭（连接串已发出，热点保持开着，继续等手机连车机热点上的端口，" +
+                "再等 ${(left + grace) / 1000} 秒）",
+            out,
+        )
     }
 
     /** [id] 的监听、连接、收发或建网出错。 */

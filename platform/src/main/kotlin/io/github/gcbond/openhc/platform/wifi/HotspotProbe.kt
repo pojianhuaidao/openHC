@@ -89,9 +89,37 @@ object HotspotProbe {
         stations: List<String> = emptyList(),
         stationSource: String = "-",
         liveClients: Int = -1,
+        neighbors: List<String> = emptyList(),
     ): String =
-        "热点复盘｜${ifaceFact(iface)}；${systemFact(liveClients)}；${arpFact(iface)}；" +
+        "热点复盘｜${ifaceFact(iface)}；${systemFact(liveClients)}；${neighFact(neighbors)}；${arpFact(iface)}；" +
             stationFact(stations, stationSource)
+
+    /**
+     * 内核邻居表（`ip neigh`，shell 身份读）里这张网卡上的条目及状态。
+     *
+     * 这台车机上没有 `iw`、debugfs 与 hostapd 日志，关联站点读不到，ARP 表在应用域还可能被挡；
+     * 邻居表是唯一能直接回答「有没有设备真的进了这张网」的证词：REACHABLE / STALE / DELAY / PERMANENT
+     * 说明那个地址确实在这张网里发过包（走完 DHCP 才会出现），FAILED / INCOMPLETE 只是发过探测没人应，不算连上。
+     * 条目里的 MAC 已在 shell 侧打码（只留后 4 位），这里只负责并排手机自报的 MAC 做对照。
+     */
+    private fun neighFact(neighbors: List<String>): String {
+        if (neighbors.isEmpty()) return "内核邻居表（ip neigh）读不到（shell 没给结果或这张网卡还没有条目）"
+        val live = neighbors.count {
+            it.contains("REACHABLE") || it.contains("STALE") || it.contains("DELAY") || it.contains("PERMANENT")
+        }
+        val table = "内核邻居表（ip neigh）${neighbors.joinToString("、")}"
+        val tail4 = knownPhoneMac?.filter { it != ':' && it != '-' }?.takeLast(4)
+        if (tail4 == null) return "$table；不知道手机 Mac，认不出哪条是手机"
+        val tail = when {
+            neighbors.any { it.filter { c -> c != ':' }.contains(tail4) } ->
+                "手机蓝牙报的 MAC（后四位 $tail4）就在表里：手机确实进过这张网"
+            live > 0 -> "手机蓝牙报的 MAC（后四位 $tail4）不在表里，但表里有 $live 条可用条目：" +
+                "有设备确实在这张网上（手机连热点常用随机 MAC，对不上属正常）"
+            else -> "手机蓝牙报的 MAC（后四位 $tail4）不在表里，表里也没有可用条目：" +
+                "到现在没有任何设备真正进过这张网"
+        }
+        return "$table；$tail"
+    }
 
     /**
      * 系统自己报的客户端数（`dumpsys wifi` 里最近一次热点事件）。

@@ -45,6 +45,13 @@ class ShellHotspot(
     val liveClients: Int = -1,
     /** 实时状态是怎么读到的（`dumpsys`、`-` 表示没读到）。 */
     val liveSource: String = "",
+    /**
+     * 热点网卡上的内核邻居（`ip neigh show dev <网卡>`），一条 `IP(打码 MAC,状态)`。
+     *
+     * 关联站点读不到时，这是判断「手机有没有真的进这张网」唯一的硬证词：有 REACHABLE / STALE 条目说明那个地址
+     * 确实在这张网里发过包（走完 DHCP 才会有）。空列表表示没读到或这张网卡上确实还没有条目。
+     */
+    val neighbors: List<String> = emptyList(),
 ) {
     /** 什么都没读到。 */
     val isEmpty: Boolean get() = networkName == null && bssid == null && liveFrequencyMhz == 0
@@ -62,6 +69,7 @@ class ShellHotspot(
         if (liveClients >= 0) append("，热点上 ").append(liveClients).append(" 个客户端")
         append("，加密 ").append(LocalHotspotRules.securityOf(securityType).label)
         append("，关联站点 ").append(if (stations.isEmpty()) "没读到" else "${stations.size} 个（${stationSource}）")
+        append("，邻居 ").append(if (neighbors.isEmpty()) "没读到" else neighbors.joinToString("、"))
         append(")")
     }
 }

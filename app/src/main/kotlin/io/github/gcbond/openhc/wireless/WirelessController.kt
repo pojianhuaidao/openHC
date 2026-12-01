@@ -45,6 +45,7 @@ import io.github.gcbond.openhc.platform.bluetooth.RfcommServer
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.platform.media.VideoDecoder
 import io.github.gcbond.openhc.platform.wifi.CarHotspot
+import io.github.gcbond.openhc.platform.wifi.CarHotspotRebuild
 import io.github.gcbond.openhc.platform.wifi.CarHotspotSettings
 import io.github.gcbond.openhc.platform.wifi.CarHotspotSwitch
 import io.github.gcbond.openhc.platform.wifi.LocalHotspotOwner
@@ -64,6 +65,7 @@ import io.github.gcbond.openhc.trust.TrustStoreCorruptException
 import io.github.gcbond.openhc.wifi.CarHotspotAuto
 import io.github.gcbond.openhc.wifi.CarHotspotAutoPreferences
 import io.github.gcbond.openhc.wifi.ScanPause
+import io.github.gcbond.openhc.wifi.ShellSoftApRebuild
 import io.github.gcbond.openhc.wifi.hotspotOpenFailure
 import java.io.File
 import java.io.IOException
@@ -594,6 +596,15 @@ class WirelessController(
         }
     }
 
+    /**
+     * 第 [id] 次连接用的「按原配置重开热点」：手机认证过了、连接串还没发时，让系统把现在的热点停掉再开一次，
+     * 保证下发的名称与口令就是系统此刻真正广播的（2026-12 实车：手机拿到连接串后 20 秒关蓝牙，一直没连上）。
+     *
+     * 重开要经 shell 通道，[ShellSoftApRebuild] 会按「自动读取车机热点」这个开关决定能不能请求授权；
+     * 调用点已经按同一开关判过「要不要动车机热点」，所以这里只管把通道搭起来。
+     */
+    private fun hotspotRebuild(): CarHotspotRebuild = ShellSoftApRebuild(app) { wirelessPrefs.carHotspotShell }
+
     private fun granted(permission: String) =
         ContextCompat.checkSelfPermission(app, permission) == PackageManager.PERMISSION_GRANTED
 
@@ -982,7 +993,11 @@ class WirelessController(
                 val car = carHotspot
                 if (car != null) {
                     // 车机自带热点是车主开的：不开本地热点，也不排「恢复车机 WiFi」。
-                    CarHotspot(app, car, events, if (carHotspotAutoOpen) hotspotSwitch(id) else null) {
+                    CarHotspot(
+                        app, car, events,
+                        if (carHotspotAutoOpen) hotspotSwitch(id) else null,
+                        if (carHotspotAutoOpen) hotspotRebuild() else null,
+                    ) {
                         Log.i(TAG, "[$id] 车机热点：$it")
                     }
                 } else {

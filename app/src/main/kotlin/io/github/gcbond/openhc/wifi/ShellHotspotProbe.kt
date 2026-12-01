@@ -100,6 +100,7 @@ internal class ShellHotspotProbe(
             liveBssid = fields["liveBssid"]?.takeIf { it.isNotEmpty() && it != "-" }?.let { MacText.normalize(it) },
             liveClients = fields["liveClients"]?.trim()?.toIntOrNull() ?: -1,
             liveSource = fields["liveSrc"]?.takeIf { it.isNotEmpty() && it != "-" } ?: "-",
+            neighbors = neighborsOf(fields["neigh"]),
         )
         Log.i(TAG, "本机 ADB 读到热点信息：$hotspot")
         if (!hotspot.isEmpty) remember(hotspot)
@@ -124,6 +125,11 @@ internal class ShellHotspotProbe(
     /** 小程序给出的关联站点（逗号分隔的 MAC）；"-" 或空 → 空列表，表示没读到，不推断。 */
     private fun stationsOf(value: String?): List<String> =
         value?.split(',')?.mapNotNull { MacText.normalize(it) }?.filter { it.isNotEmpty() } ?: emptyList()
+
+    /** 内核邻居表：`ip neigh` 的每条已经由 shell 侧写成 `IP(打码 MAC,状态)`，这里只按逗号拆开。 */
+    private fun neighborsOf(value: String?): List<String> =
+        value?.takeIf { it.isNotEmpty() && it != "-" }?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
+            ?: emptyList()
 
     private fun decode(value: String?): String? {
         val text = value?.takeIf { it.isNotEmpty() } ?: return null

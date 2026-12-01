@@ -40,6 +40,17 @@ interface CarHotspotSwitch {
 }
 
 /**
+ * 把车机系统热点按它自己保存的配置重开一次（可选，应用层经车机本机的 ADB 实现）。在 [CarHotspot] 的工作线程上调用。
+ *
+ * 2026-12 实车：手机拿到连接串后约 20 秒关蓝牙、始终没连上热点，热点配置却可能是很久以前车主设的，
+ * 加密方式、隐藏标记都看不见。重开一次不换名字也不换口令，只为把「下发的配置」和「系统此刻广播的」对齐。
+ */
+interface CarHotspotRebuild {
+    /** 重开成功返回 null；没重开成返回一句话原因（给车主看）。阻塞几秒，不能删配置、不能改名称和口令。 */
+    fun rebuild(): String?
+}
+
+/**
  * 用车机自带的热点（车主在车机设置里打开；名称和密码没在 HiCar 里填时，直接从车机系统里读）给手机加入，不开本地热点。
  * 用法同 [LocalHotspotHandle]。
  *
@@ -64,6 +75,7 @@ class CarHotspot(
     private val settings: CarHotspotSettings,
     private val events: LocalHotspotEvents,
     private val switch: CarHotspotSwitch? = null,
+    private val rebuild: CarHotspotRebuild? = null,
     private val log: (String) -> Unit,
 ) : LocalHotspotHandle {
     private val app: Context = context.applicationContext ?: context
@@ -107,6 +119,9 @@ class CarHotspot(
             log("用车机自带热点（$settings）：${if (switch != null) "没开着就自动打开，再" else ""}找开着的热点网卡")
             switch?.let { open(it) }
             if (stopped) return@post
+            // 认证已经过了、连接串还没发：这时重开一次热点，代价最小，也保证下发的就是此刻真正广播的。
+            rebuild?.let { rebuild(it) }
+            if (stopped) return@post
             deadline = now() + FIND_WAIT_MS
             find()
         }
@@ -127,6 +142,29 @@ class CarHotspot(
         before = InterfaceAddresses.ipv4Snapshot()
         switchFailure = switch.open()
         switchFailure?.let { log("没能自动打开车机热点：$it；车主也可能自己开着，照样找") }
+    }
+
+    /**
+     * 让系统热点按原配置重开一次：下发的名称、口令、加密方式就是此刻系统真正广播的那一份。
+     *
+     * 没重开成不终止会话——热点这时还开着，照旧往下找网卡，只在日志里如实说明「可能受配置与广播不一致影响」，
+     * 免得车主看到「连不上」却查不到原因。重开成功后 BSSID、信道、客户端数全变了，缓存与打开前的网卡快照一并作废，
+     * 否则会拿重开前的旧值当系统真值写进连接串。
+     */
+    private fun rebuild(rebuild: CarHotspotRebuild) {
+        val began = now()
+        val failure = rebuild.rebuild()
+        val spent = now() - began
+        if (failure != null) {
+            log("没重开热点（$failure；耗时 $spent ms）：接着按现在开着的热点走")
+            return
+        }
+        log("已按原配置重开热点（耗时 $spent ms）：下发的名称与口令就是此刻系统广播的")
+        shellPrefetchAt = 0
+        truthDeadline = 0
+        truthWaits = 0
+        watchTicks = 0
+        stationReadAt = 0
     }
 
     private fun find() {
@@ -307,6 +345,7 @@ class CarHotspot(
                     shell?.stations.orEmpty(),
                     shell?.stationSource ?: "-",
                     shell?.liveClients ?: -1,
+                    shell?.neighbors.orEmpty(),
                 )
             } catch (e: Throwable) {
                 "热点复盘没能做完（${e.message ?: e.javaClass.simpleName}）"

@@ -431,6 +431,58 @@ public final class HotspotInfoMain {
         return text.toString();
     }
 
+    /**
+     * 热点网卡上内核看到的邻居：`ip neigh show dev <网卡>`，一条设备写成一个 `IP(打码 MAC,状态)`。
+     *
+     * 为什么要有这一段：这台车机没有 `iw`，`hostapd` 日志和 `dnsmasq.leases` 应用域读不到，`iw station dump`
+     * 与 debugfs 都拿不到关联站点，于是「手机到底有没有连上热点」长期没有直接证据。`ip neigh` 以 shell 身份运行
+     * （本机网络 ADB），能给出内核眼里这张网卡上的全部邻居及状态：REACHABLE 是刚通过询问，STALE 是旧的但有效，
+     * FAILED / INCOMPLETE 是发过探测没人应。手机连上热点并走完 DHCP，这里必然留下一条。
+     *
+     * MAC 只留后 4 位：日志要能给车主看，又不能把整串地址留着。读不到返回 "-"（如实说读不到，不当成没有设备）。
+     */
+    private static String neighFact(String iface) {
+        if (iface == null || iface.isEmpty()) return "-";
+        String output = exec("/system/bin/sh", "-c", "ip neigh show dev " + iface + " 2>&1");
+        if (output == null) return "-";
+        String text = output.trim();
+        if (text.isEmpty() || text.contains("not found") || text.contains("Permission denied")) return "-";
+        StringBuilder entries = new StringBuilder();
+        int count = 0;
+        for (String line : text.split("\n")) {
+            String[] parts = line.trim().split("\\s+");
+            if (parts.length < 4 || !"dev".equals(parts[1])) continue;
+            String ip = parts[0];
+            String mac = "-";
+            String state = "-";
+            for (int i = 2; i < parts.length; i++) {
+                if ("lladdr".equals(parts[i]) && i + 1 < parts.length) {
+                    mac = maskMac(parts[i + 1]);
+                } else if (isNeighState(parts[i])) {
+                    state = parts[i];
+                }
+            }
+            if (count > 0) entries.append(',');
+            entries.append(ip).append('(').append(mac).append(',').append(state).append(')');
+            if (++count >= 6) break;
+        }
+        return count == 0 ? "-" : entries.toString();
+    }
+
+    /** `ip neigh` 的状态词；只认这几个，别的（如 `dev`、`lladdr`）不当状态。 */
+    private static boolean isNeighState(String word) {
+        return "REACHABLE".equals(word) || "STALE".equals(word) || "DELAY".equals(word) || "PROBE".equals(word)
+            || "FAILED".equals(word) || "INCOMPLETE".equals(word) || "PERMANENT".equals(word) || "NOARP".equals(word);
+    }
+
+    /** MAC 打码：只留后 4 位，日志里既认得出是不是同一台设备，又不留整串地址。 */
+    private static String maskMac(String mac) {
+        if (mac == null) return "-";
+        String text = norm(mac);
+        if (!text.matches("[0-9a-f]{2}([:-][0-9a-f]{2}){5}")) return text.isEmpty() ? "-" : text;
+        return "**:**:**:**" + text.substring(12);
+    }
+
     // ---------------------------------------------------------------- 系统软热点实时状态
 
     /**

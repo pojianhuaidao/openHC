@@ -120,6 +120,14 @@ class WirelessTimeouts(
     /** 从向手机要 MAC 起，到手机连上车机热点上的 TCP。手机连热点、拿地址可能要好几十秒（车主还得手输密码）。 */
     val phoneJoinMillis: Long = 45_000,
     /**
+     * 手机在等它连热点期间把蓝牙控制通道关了，额外再等它这么久（加在 [phoneJoinMillis] 的剩余时间上）。
+     *
+     * 实车日志里手机拿到连接串约 20 秒后就把蓝牙关了（它自己的流程），此时离 [phoneJoinMillis] 到期还有一半多。
+     * 旧逻辑一见蓝牙关就结束会话，热点跟着被撤，手机随后想连也连不上，只能看到一个看不出原因的超时。
+     * 给这段空档单独留时间，让手机的连网窗口和它的蓝牙状态解耦；填 0 表示不给宽限（回到旧行为）。
+     */
+    val phoneJoinGraceMillis: Long = 40_000,
+    /**
      * 车机主动回连：手机同意开认证子通道后，车机去连它的时限。手机只等约 10 秒；按 SDP 查再连比按通道号直连慢，留到 9 秒。
      */
     val reconnectAuthConnectMillis: Long = 9_000,
@@ -131,6 +139,7 @@ class WirelessTimeouts(
     init {
         require(
             authChannelAcceptMillis > 0 && authMillis > 0 && networkStartMillis > 0 && phoneJoinMillis > 0 &&
+                phoneJoinGraceMillis >= 0 &&
                 reconnectAuthConnectMillis > 0 && reconnectAnswerMillis > 0 && reconnectConfirmMillis > 0,
         ) {
             "超时必须为正"

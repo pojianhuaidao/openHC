@@ -1,0 +1,53 @@
+package io.github.gcbond.openhc.wifi
+
+import android.content.Context
+import android.util.Log
+import io.github.gcbond.openhc.platform.wifi.CarHotspotRebuild
+
+/**
+ * 经车机本机的 ADB、以 shell 身份让系统热点按原配置重开一次（[SoftApRebuildMain]）。
+ *
+ * 只在「手机认证已过、连接串还没下发」这一步调用：这一刻热点上没有真正的数据流，重开不会打断已经建立的连接，
+ * 代价也最小。重开只做「关一次、按同一份配置再开一次」，不改名称、不改口令、不动别的配置。
+ *
+ * [allowAsk] 为真时（设置里打开了让 HiCar 自动操作车机热点）才请求车机授权、弹「允许调试吗」；关掉就只用已经
+ * 授权过的钥匙，授权没了直接返回原因，不悄悄失败。
+ */
+internal class ShellSoftApRebuild(
+    context: Context,
+    private val allowAsk: () -> Boolean,
+) : CarHotspotRebuild {
+    private val app: Context = context.applicationContext
+    private val shell by lazy { LocalAdbShell(app, TAG) }
+    private val helper by lazy {
+        AdbHelper(SoftApRebuildMain::class.java.name, SoftApRebuildMain.HEADER, setOf(SoftApRebuildMain.REBUILD))
+    }
+
+    override fun rebuild(): String? {
+        val command = helper.line(app.applicationInfo.sourceDir, SoftApRebuildMain.REBUILD)
+        val output = shell.output(command, allowAsk()) ?: return "本机 ADB 不通，没能让系统重开热点"
+        val line = output.lineSequence()
+            .map { it.trim() }
+            .firstOrNull { it.startsWith("${SoftApRebuildMain.HEADER}|") }
+            ?: return "重开热点的小程序没有输出（${output.length} 字节）"
+        val parts = line.split('|')
+        val result = parts.getOrNull(1) ?: "?"
+        if (result == "OK") {
+            Log.i(TAG, "已重开热点：${parts.drop(2).joinToString("，")}")
+            return null
+        }
+        val why = when (result) {
+            "DENIED" -> "没有 shell 身份"
+            "NO_CONFIG" -> "读不到系统热点配置，不敢重开（会把热点名和口令弄丢）"
+            "UNSUPPORTED" -> "这个系统的接口里没有重开热点"
+            else -> "重开没成功"
+        }
+        val detail = parts.drop(2).filter { it.contains('=') }.joinToString("，")
+        Log.i(TAG, "重开热点失败：$result ${if (detail.isEmpty()) "" else detail}")
+        return if (detail.isEmpty()) why else "$why（$detail）"
+    }
+
+    private companion object {
+        const val TAG = "HiCar-SoftApRebuild"
+    }
+}
