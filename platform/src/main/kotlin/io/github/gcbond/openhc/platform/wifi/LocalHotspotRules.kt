@@ -313,6 +313,7 @@ enum class HotspotMacSource(val label: String) {
 
 /** 热点的频率（协商和连接串里报给手机）取自哪里。只有 [ASSUMED_BAND]、[ASSUMED_DEFAULT] 是推测。 */
 enum class HotspotFrequencySource(val label: String, val verified: Boolean) {
+    SHELL("车机本机 ADB 读到的热点信道", true),
     REPORTED("系统回报的热点实际频率", true),
     CONFIGURED("系统的热点配置里写明了信道", true),
     MANUAL("设置页手填的信道", true),

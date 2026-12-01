@@ -49,7 +49,8 @@ interface CarHotspotSwitch {
  * - 名称、密码用 [CarHotspotSettings] 里的（设置里填的，或从车机系统读到的）；
  * - BSSID 和频率**只下发系统真值**，推测值一律不写进连接串：BSSID 只用系统回报（[HotspotInfoWatcher]）、本机 ADB
  *   （shell 身份）读到的网卡地址、设置页手填（[CarHotspotSettings.manualBssid]），或用系统扫描里唯一那个同名热点的 MAC；
- *   频率只用系统回报、设置页手填的信道（[CarHotspotSettings.manualChannel]）、系统扫描实测，或系统热点配置里明确写出的信道。
+ *   频率只用本机 ADB 读到的信道、系统回报、设置页手填的信道（[CarHotspotSettings.manualChannel]）、系统扫描实测，
+ *   或系统热点配置里明确写出的信道。
  *   （2026-12 实测：把 IPv6 反推出来的本地管理地址当 BSSID 下发，手机照着定向关联，一直转圈连不上。）
  *   网卡找到后再给 [TRUTH_WAIT_MS] 等系统回报，等不到就报 [LocalHotspotEvents.onFailed]，不拿占位值硬发。
  * - 车主自己开的热点 [stop] 不关；[switch] 打开的由它在 [stop] 时关掉。开着期间每 [WATCH_MS] 看一次网卡上的地址还在不在，
@@ -79,6 +80,9 @@ class CarHotspot(
 
     /** 为等系统真值重试了几次：只用来控制日志和扫描频次。 */
     private var truthWaits = 0
+
+    /** 上次让 shell 通道后台读热点信息的时间（[now] 的时钟）；两秒内不重复起，免得每 [POLL_MS] 都打一次 ADB。 */
+    private var shellPrefetchAt = 0L
 
     /** [watch] 调了几次：每 [WATCH_PROBE_EVERY] 次打一次热点复盘。 */
     private var watchTicks = 0
@@ -124,6 +128,9 @@ class CarHotspot(
 
     private fun find() {
         if (stopped || ready != null) return
+        // 连接时只读 shell 通道的缓存，缓存过期（[ShellHotspotProbe] 里 5 分钟）或进程刚起来就是空的，
+        // 那时 BSSID 和信道都没得用。所以每次找热点都先让它在后台读一次，读到了下一轮就用上。
+        prefetchShell()
         val picked = LocalHotspotRules.pickInterface(before, InterfaceAddresses.ipv4Snapshot(), stationIpv4())
         if (picked == null) {
             if (now() < deadline) {
@@ -150,7 +157,8 @@ class CarHotspot(
         // BSSID 的真值顺序：本机 ADB（shell 身份）读到的网卡地址 > 系统回报 > 设置页手填。
         // shell 身份也是「系统真值」：普通应用读网卡 MAC 一律给 02:00:00:00:00:00。三者都没有就是没有真值。
         val manualBssid = settings.manualBssid
-        val shellBssid = ShellHotspotHolder.cached()?.bssid
+        val shellHotspot = ShellHotspotHolder.cached()
+        val shellBssid = shellHotspot?.bssid
         var bssidPick: Pair<String, HotspotMacSource>? = when {
             shellBssid != null -> shellBssid to HotspotMacSource.SHELL
             reported.bssid != null -> reported.bssid to HotspotMacSource.REPORTED
@@ -158,8 +166,14 @@ class CarHotspot(
             else -> null
         }
         val manualFrequency = LocalHotspotRules.frequencyOfManualChannel(settings.manualChannel) ?: 0
-        // 频率的真值顺序：系统回报的真实频率 > 设置页手填的信道。
+        // shell 身份读到的信道也是系统真值（就是系统热点配置里的信道），按信道号换算中心频率，和 BSSID 一样排第一。
+        val shellFrequency = shellHotspot?.let { hotspot ->
+            val band = LocalHotspotRules.bandOfReported(hotspot.channel, null) ?: hotspot.band
+            if (band == null) null else LocalHotspotRules.frequencyOf(hotspot.channel, band)
+        } ?: 0
+        // 频率的真值顺序：本机 ADB 读到的信道 > 系统回报的真实频率 > 设置页手填的信道。
         var frequencyPick: Pair<Int, HotspotFrequencySource>? = when {
+            shellFrequency > 0 -> shellFrequency to HotspotFrequencySource.SHELL
             reported.frequencyMhz > 0 -> reported.frequencyMhz to HotspotFrequencySource.REPORTED
             manualFrequency > 0 -> manualFrequency to HotspotFrequencySource.MANUAL
             else -> null
@@ -195,6 +209,9 @@ class CarHotspot(
             ).joinToString("和")
             val why = reported.missingReason ?: "原因不明"
             if (now() < truthDeadline) {
+                // 真要等真值时再让 shell 通道读一次：进 [find] 时那次可能还没从 ADB 回来，或者刚好读失败了。
+                // 只在这一轮触发（之后 [truthWaits] 就大于 0），通道正在读时它自己不会重复起。
+                if (truthWaits == 0) ShellHotspotHolder.source?.prefetch()
                 if (truthWaits == 0 || truthWaits % TRUTH_LOG_EVERY == 0) {
                     log("热点网卡找到了，但系统还没回报热点$missing（$why）：不下发推测值，继续等（最多 ${TRUTH_WAIT_MS / 1000} 秒）")
                 }
@@ -297,6 +314,19 @@ class CarHotspot(
     private fun now() = SystemClock.elapsedRealtime()
 
     /**
+     * 让 shell 通道在后台读一次热点信息（不阻塞，读到的下次 [find] 就能用）。
+     *
+     * 两秒内不重复起：找热点是每 [POLL_MS] 轮一次，真让每一轮都打一次 ADB，等真值的几秒里会连着起好几次读取。
+     * 通道自己也有「正在读就不重复起」的保护，这里只是再压一层。
+     */
+    private fun prefetchShell() {
+        val at = now()
+        if (at - shellPrefetchAt < SHELL_PREFETCH_GAP_MS) return
+        shellPrefetchAt = at
+        ShellHotspotHolder.source?.prefetch()
+    }
+
+    /**
      * 向系统要车机热点的真实信息（BSSID、频率）。挂上回调后系统会立刻把当前热点信息送一遍，
      * 所以这里最多等 [SYSTEM_INFO_WAIT_MS]。系统不给就返回只有原因的结果，调用方据此在日志里如实标出哪个字段没有系统真值。
      */
@@ -335,7 +365,10 @@ class CarHotspot(
         const val SYSTEM_INFO_WAIT_MS = 1_500L
 
         /** 热点网卡找到后最多再等这么久，等系统回报真实 BSSID/频率：等不到就报错，不下发推测值。 */
-        const val TRUTH_WAIT_MS = 3_000L
+        const val TRUTH_WAIT_MS = 6_000L
+
+        /** shell 通道两次后台读之间至少隔这么久：一次 ADB 往返要几秒，起太勤只会互相等。 */
+        private const val SHELL_PREFETCH_GAP_MS = 2_000L
 
         /** 等真值时每重试这么多次打一行日志，别把日志刷满。 */
         private const val TRUTH_LOG_EVERY = 4

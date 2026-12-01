@@ -63,6 +63,7 @@ object HotspotProbe {
             HotspotMacSource.PLACEHOLDER -> "占位值，手机找不到这个热点"
         }
         val frequency = when (frequencySource) {
+            HotspotFrequencySource.SHELL -> "本机 ADB 读的信道换算的"
             HotspotFrequencySource.REPORTED, HotspotFrequencySource.CONFIGURED -> "系统报的"
             HotspotFrequencySource.MANUAL -> "按设置页手填的信道换算的"
             HotspotFrequencySource.ASSUMED_BAND, HotspotFrequencySource.ASSUMED_DEFAULT ->
