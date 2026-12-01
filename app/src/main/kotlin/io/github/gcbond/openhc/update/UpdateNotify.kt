@@ -1,9 +1,14 @@
 package io.github.gcbond.openhc.update
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import io.github.gcbond.openhc.AppIntents
 import io.github.gcbond.openhc.R
 
@@ -13,6 +18,7 @@ import io.github.gcbond.openhc.R
  */
 internal object UpdateNotify {
 
+    private const val TAG = "UpdateNotify"
     private const val CHANNEL_ID = "update"
     private const val NOTIFICATION_ID = 2
 
@@ -24,6 +30,12 @@ internal object UpdateNotify {
             .build()
         manager.createNotificationChannel(channel)
         if (!manager.areNotificationsEnabled()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
@@ -35,6 +47,10 @@ internal object UpdateNotify {
             .setOnlyAlertOnce(true)
             .setContentIntent(AppIntents.openApp(context))
             .build()
-        runCatching { manager.notify(NOTIFICATION_ID, notification) }
+        try {
+            manager.notify(NOTIFICATION_ID, notification)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "更新通知失败：${e.message}")
+        }
     }
 }
