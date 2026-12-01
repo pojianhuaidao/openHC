@@ -146,26 +146,65 @@ internal object UpdateChecker {
     }
 
     /** 挑出最新发布：优先滚动页 latest-build，没有就按发布时间取最近的一个。 */
+    /**
+     * 挑出最该推荐的那个发布：滚动包（[ROLLING_TAG]，CI 每次构建都会重写）加最近两个正式发布，
+     * 各自读 BUILD_INFO 拿版本号，比 versionCode 大、并列取发布时间新的。这样即使滚动包落后，
+     * 也不会漏掉刚发的正式包；名字带 debug 的资产（自用测试包）不进候选。
+     */
     private fun latestRelease(): Release? {
         val array = JSONArray(getText(RELEASES_URL, 512 * 1024))
-        var rolling: JSONObject? = null
-        var newest: JSONObject? = null
-        var newestAt = -1L
-        for (index in 0 until array.length()) {
-            val item = array.optJSONObject(index) ?: continue
-            if (item.optBoolean("draft") || item.optBoolean("prerelease")) continue
-            if (item.optString("tag_name") == ROLLING_TAG) {
-                rolling = item
-                break
-            }
-            val at = publishedAt(item)
-            if (at > newestAt) {
-                newestAt = at
-                newest = item
+        var best: Release? = null
+        for (item in candidates(array)) {
+            val release = runCatching { parseRelease(item) }.getOrNull() ?: continue
+            val current = best
+            if (current == null ||
+                release.versionCode > current.versionCode ||
+                (release.versionCode == current.versionCode && release.publishedAt > current.publishedAt)
+            ) {
+                best = release
             }
         }
-        val item = rolling ?: newest ?: return null
-        val assets = item.optJSONArray("assets") ?: JSONArray()
+        return best
+    }
+
+    /** 候选发布：滚动发布在前，其后是按发布时间倒序的正式发布（最多两个）。 */
+    private fun candidates(array: JSONArray): List<JSONObject> {
+        var rolling: JSONObject? = null
+        val official = ArrayList<JSONObject>()
+        for (index in 0 until array.length()) {
+            val item = array.optJSONObject(index) ?: continue
+            if (item.optBoolean("draft")) continue
+            if (!hasUsableApk(item)) continue
+            if (item.optString("tag_name") == ROLLING_TAG) {
+                if (rolling == null) rolling = item
+                continue
+            }
+            if (item.optBoolean("prerelease")) continue
+            official.add(item)
+        }
+        official.sortByDescending { publishedAt(it) }
+        val result = ArrayList<JSONObject>()
+        rolling?.let { result.add(it) }
+        result.addAll(official.take(2))
+        return result
+    }
+
+    /** 真包才认：.apk 结尾，且不是自用的 debug 测试包。 */
+    private fun isUsableApkName(name: String): Boolean =
+        name.endsWith(".apk", ignoreCase = true) && !name.contains("debug", ignoreCase = true)
+
+    private fun hasUsableApk(item: JSONObject): Boolean {
+        val assets = item.optJSONArray("assets") ?: return false
+        for (index in 0 until assets.length()) {
+            val asset = assets.optJSONObject(index) ?: continue
+            if (isUsableApkName(asset.optString("name"))) return true
+        }
+        return false
+    }
+
+    /** 把一个发布解析成 [Release]：装包地址取有效 APK，版本号优先读 BUILD_INFO.txt。 */
+    private fun parseRelease(item: JSONObject): Release? {
+        val assets = item.optJSONArray("assets") ?: return null
         var apkUrl = ""
         var apkName = ""
         var apkSize = 0L
@@ -173,7 +212,7 @@ internal object UpdateChecker {
         for (index in 0 until assets.length()) {
             val asset = assets.optJSONObject(index) ?: continue
             val name = asset.optString("name")
-            if (name.endsWith(".apk")) {
+            if (isUsableApkName(name)) {
                 // 滚动页的固定名优先，其余情况取第一个 APK。
                 if (apkUrl.isEmpty() || name == ROLLING_APK) {
                     apkUrl = asset.optString("browser_download_url")
@@ -212,7 +251,6 @@ internal object UpdateChecker {
         )
     }
 
-    /** 发布时间（毫秒），解析不出来算 0。 */
     private fun publishedAt(item: JSONObject): Long {
         val text = item.optString("published_at").takeIf { it.isNotEmpty() }
             ?: item.optString("created_at").takeIf { it.isNotEmpty() }
