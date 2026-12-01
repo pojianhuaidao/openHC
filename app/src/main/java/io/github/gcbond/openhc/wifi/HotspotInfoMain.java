@@ -108,6 +108,7 @@ public final class HotspotInfoMain {
         String bandMask = "-";
         int channel = 0;
         String source = "-";
+        Integer securityType = null;
 
         Object wifi = null;
         try {
@@ -128,6 +129,7 @@ public final class HotspotInfoMain {
                     band = bandText(rawBand);
                     if (rawBand instanceof Integer) bandMask = String.valueOf(rawBand);
                     channel = channelOf(config);
+                    securityType = securityOf(config);
                     if (ssid != null) source = "softap_config";
                 }
             } catch (Throwable ignored) {
@@ -143,6 +145,7 @@ public final class HotspotInfoMain {
                         if (usableMac(config.BSSID)) bssid = config.BSSID;
                         band = bandLegacy(config);
                         channel = channelLegacy(config);
+                        if (securityType == null) securityType = securityLegacy(config);
                         if (ssid != null) source = "legacy_config";
                     }
                 } catch (Throwable ignored) {
@@ -188,6 +191,10 @@ public final class HotspotInfoMain {
         detail.append("|band=").append(band);
         detail.append("|bandMask=").append(bandMask);
         detail.append("|ch=").append(channel);
+        if (securityType != null) detail.append("|sec=").append(securityType);
+        String[] stations = stationFact(iface);
+        detail.append("|sta=").append(stations[0]);
+        detail.append("|staSrc=").append(stations[1]);
         return new String[]{"OK", detail.toString()};
     }
 
@@ -308,6 +315,93 @@ public final class HotspotInfoMain {
             if (iface == null) return norm(mac);
         }
         return null;
+    }
+
+    // ---------------------------------------------------------------- 加密方式与关联站点
+
+    /**
+     * 新式热点配置的加密方式编号：0 开放、1 WPA2、2 WPA2/WPA3 混合、3 只 WPA3、4/5 增强型开放。读不到给 null。
+     *
+     * 为什么非要读它：连接串里只能带一个 WPA2 口令，车机热点若是「只开了 WPA3」，手机按 WPA2 去关联会一直失败，
+     * 表现出来就是「热点开着、手机一直没上来」。不读它就只剩下猜。
+     */
+    private static Integer securityOf(Object config) {
+        try {
+            Object value = call(config, "getSecurityType");
+            if (value instanceof Integer) return (Integer) value;
+        } catch (Throwable ignored) {
+            // 安卓 13 以前没有这个接口。
+        }
+        return null;
+    }
+
+    /** 老接口的加密方式：看 allowedKeyManagement（0 = WPA/WPA2 PSK，8 = SAE）。 */
+    private static Integer securityLegacy(WifiConfiguration config) {
+        try {
+            java.util.BitSet bits = config.allowedKeyManagement;
+            if (bits == null || bits.isEmpty()) return 0;
+            boolean psk = bits.get(0);
+            boolean sae = bits.get(8);
+            if (sae && !psk) return 3;
+            if (sae) return 2;
+            return 1;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 热点网卡上的关联站点（{MAC 列表, 读法}）。手机真连上热点就会有条目，这是「手机到底有没有上来」的直接证据，
+     * 比应用侧读 /proc/net/arp 可靠（手机连热点常用随机 MAC，不对上蓝牙报的地址）。
+     *
+     * 先试 {@code iw dev <网卡> station dump}（安卓系统一般自带 iw），没有再退到 debugfs 的 stations 目录。
+     * 三次都读不到就是 {@code "-"}，调用方如实报「读不到」，不做推断。
+     */
+    private static String[] stationFact(String iface) {
+        if (iface == null || iface.isEmpty()) return new String[]{"-", "-"};
+        String output = exec("/system/bin/sh", "-c", "iw dev " + iface + " station dump 2>&1");
+        boolean iwMissing = output == null
+            || output.contains("not found")
+            || output.contains("inaccessible or not found")
+            || output.contains("No such file");
+        if (!iwMissing) {
+            List<String> macs = stationMacs(output);
+            return new String[]{macs.isEmpty() ? "-" : join(macs), "iw"};
+        }
+        String listed = exec("/system/bin/sh", "-c", "ls /sys/kernel/debug/ieee80211/*/netdev:" + iface + "/stations 2>/dev/null");
+        if (listed != null && !listed.trim().isEmpty()) {
+            List<String> macs = new ArrayList<String>();
+            for (String name : listed.trim().split("\\s+")) {
+                if (usableMac(name)) macs.add(norm(name));
+            }
+            return new String[]{macs.isEmpty() ? "-" : join(macs), "debugfs"};
+        }
+        return new String[]{"-", "-"};
+    }
+
+    /** 从 `iw ... station dump` 的输出里取 `Station aa:bb:cc:dd:ee:ff (on wlan0)` 这行的 MAC。 */
+    private static List<String> stationMacs(String output) {
+        List<String> macs = new ArrayList<String>();
+        for (String line : output.split("\n")) {
+            String trimmed = line.trim();
+            if (!trimmed.startsWith("Station")) continue;
+            String[] parts = trimmed.split("\\s+");
+            if (parts.length < 2) continue;
+            String mac = norm(parts[1]);
+            if (usableMac(mac) && !macs.contains(mac)) macs.add(mac);
+        }
+        return macs;
+    }
+
+    /** 逗号连接，最多 8 个（日志里够看，不把一行撑太长）。 */
+    private static String join(List<String> macs) {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < macs.size() && i < 8; i++) {
+            if (i > 0) text.append(',');
+            text.append(macs.get(i));
+        }
+        if (macs.size() > 8) text.append(",+").append(macs.size() - 8);
+        return text.toString();
     }
 
     // ---------------------------------------------------------------- 工具

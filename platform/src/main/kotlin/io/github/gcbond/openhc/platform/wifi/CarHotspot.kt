@@ -87,6 +87,9 @@ class CarHotspot(
     /** [watch] 调了几次：每 [WATCH_PROBE_EVERY] 次打一次热点复盘。 */
     private var watchTicks = 0
 
+    /** 上一次让 shell 通道去读关联站点的时间：等手机加入期间按 [STATION_READ_MS] 节流，别把 ADB 打满。 */
+    private var stationReadAt = 0L
+
     /** 系统回报热点真实 BSSID/频率的回调（车机自带热点由系统 Tethering 管，要 registerSoftApCallback）。 */
     private val infoWatcher: HotspotInfoWatcher? = (app.getSystemService(Context.WIFI_SERVICE) as? WifiManager)
         ?.let { manager -> HotspotInfoWatcher(manager, { command -> handler.post(command) }, { log("车机热点：$it") }) }
@@ -251,11 +254,13 @@ class CarHotspot(
         } else {
             log("系统没给热点频率：用${frequencySource.label} $frequency MHz（信道 ${channelOf(frequency)}）")
         }
+        val security = securityTruth(ShellHotspotHolder.cached())
         val hotspot = LocalHotspot(
-            ip, settings.networkName, bssid, settings.passphrase, frequency, iface, macSource, frequencySource, HotspotSecurity.OK,
+            ip, settings.networkName, bssid, settings.passphrase, frequency, iface, macSource, frequencySource, security,
         )
         ready = hotspot
         log("车机自带热点就绪：$hotspot；频率：${frequencySource.label}")
+        if (security != HotspotSecurity.OK) log("热点加密不是 WPA2/WPA3 混合（${security.label}）：连接串里只有一个 WPA2 口令，手机可能连不上这个热点")
         probe(hotspot)
         events.onReady(hotspot)
         handler.postDelayed(watch, WATCH_MS)
@@ -273,9 +278,17 @@ class CarHotspot(
         // 等手机加入、连端口这段时间里复查一次：手机有没有出现在热点上，日志进诊断包。
         // 手机加入的头半分钟每 2 秒看一次（要看它到底有没有出现、第几秒出现），之后每 10 秒一次，别刷满日志。
         watchTicks++
+        // 关联站点只有 shell 通道读得到（应用域读不到）：每 [STATION_READ_MS] 让它异步读一次，
+        // 这几次复盘用的是最近一次读到的结果，读的过程不占这一个线程。
+        val nowAt = now()
+        if (nowAt - stationReadAt >= STATION_READ_MS) {
+            stationReadAt = nowAt
+            ShellHotspotHolder.source?.prefetch()
+        }
         if (watchTicks <= FAST_PROBE_TICKS || watchTicks % WATCH_PROBE_EVERY == 0) {
+            val shell = ShellHotspotHolder.cached()
             val line = try {
-                HotspotProbe.joinFact(current.interfaceName)
+                HotspotProbe.joinFact(current.interfaceName, shell?.stations.orEmpty(), shell?.stationSource ?: "-")
             } catch (e: Throwable) {
                 "热点复盘没能做完（${e.message ?: e.javaClass.simpleName}）"
             }
@@ -309,6 +322,16 @@ class CarHotspot(
         if (ip == 0) null else "${ip and 0xFF}.${ip ushr 8 and 0xFF}.${ip ushr 16 and 0xFF}.${ip ushr 24 and 0xFF}"
     } catch (e: RuntimeException) {
         null
+    }
+
+    /**
+     * 连接串里只能带一个 WPA2 口令，热点加密方式直接决定手机连不连得上：shell 读到就如实报（只开 WPA3 必须让车主看见），
+     * 读不到就按 [HotspotSecurity.OK]（WPA2 / WPA2+WPA3 混合）走——不因为读不到就拒绝连接。
+     */
+    private fun securityTruth(shell: ShellHotspot?): HotspotSecurity {
+        val type = shell?.securityType ?: return HotspotSecurity.OK
+        val security = LocalHotspotRules.securityOf(type)
+        return if (security == HotspotSecurity.UNKNOWN) HotspotSecurity.OK else security
     }
 
     private fun now() = SystemClock.elapsedRealtime()
@@ -369,6 +392,9 @@ class CarHotspot(
 
         /** shell 通道两次后台读之间至少隔这么久：一次 ADB 往返要几秒，起太勤只会互相等。 */
         private const val SHELL_PREFETCH_GAP_MS = 2_000L
+
+        /** 等手机加入期间，隔多久让 shell 通道读一次热点关联站点（读一次要一次 ADB 往返，别太勤）。 */
+        private const val STATION_READ_MS = 6_000L
 
         /** 等真值时每重试这么多次打一行日志，别把日志刷满。 */
         private const val TRUTH_LOG_EVERY = 4

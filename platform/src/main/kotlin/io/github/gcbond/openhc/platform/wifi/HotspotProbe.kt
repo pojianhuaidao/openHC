@@ -77,8 +77,22 @@ object HotspotProbe {
         return lines
     }
 
-    /** 等手机加入期间每 10 秒复查一次：只读网卡状态与 ARP，看手机有没有出现在热点上。 */
-    fun joinFact(iface: String): String = "热点复盘｜${ifaceFact(iface)}；${arpFact(iface)}"
+    /**
+     * 等手机加入期间每 10 秒复查一次：网卡状态、ARP，以及 shell 读到的关联站点。
+     *
+     * 关联站点是这轮唯一能一锤定音的证词：[stations] 非空就说明手机已经连上热点（问题在数据端口或手机自己退出），
+     * 空且 [stationSource] 是读法名就说明手机真没连上来（口令/加密方式不符）。读不到就如实写读不到，不当成没连上。
+     */
+    fun joinFact(iface: String, stations: List<String> = emptyList(), stationSource: String = "-"): String =
+        "热点复盘｜${ifaceFact(iface)}；${arpFact(iface)}；${stationFact(stations, stationSource)}"
+
+    private fun stationFact(stations: List<String>, source: String): String = when {
+        stations.isNotEmpty() ->
+            "关联站点（$source）${stations.take(4).joinToString("、") { MacText.mask(it) }}：手机已经连上热点，" +
+                "问题不在关联这一层，在它没连到数据端口（或连上后自己退了）"
+        source != "-" -> "关联站点（$source）没有：手机没连上热点，先查热点口令与加密方式（只开 WPA3 时手机按 WPA2 连不上）"
+        else -> "关联站点 读不到（iw 与 debugfs 都没给），只好按 ARP 看"
+    }
 
     /**
      * 扫描结果里能不能读到这台车机自己的热点：地址对得上的那条最可信；只有一个同名热点时也认它。

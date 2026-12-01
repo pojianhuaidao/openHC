@@ -20,6 +20,17 @@ class ShellHotspot(
     val channel: Int = 0,
     /** 读到的通道（系统热点接口、热点配置文件、网卡、`dumpsys`），日志用。 */
     val source: String = "",
+    /**
+     * 系统热点配置里的加密方式编号（0 开放、1 WPA2、2 WPA2/WPA3 混合、3 只 WPA3、4/5 增强型开放）。
+     *
+     * null = 读不到。连接串只带一个 WPA2 口令，所以「只开了 WPA3」这件事必须如实报出来（[HotspotSecurity.WPA3_ONLY]）：
+     * 2026-12 实车日志里手机一直没关联进热点，先要排除的就是它。
+     */
+    val securityType: Int? = null,
+    /** shell 身份读到的关联站点 MAC（手机真连上热点就会有）：判定「手机到底有没有连上」的直接证据。 */
+    val stations: List<String> = emptyList(),
+    /** 关联站点是怎么读到的（`iw`、`debugfs`、`-` 表示没读到）。 */
+    val stationSource: String = "",
 ) {
     /** 什么都没读到。 */
     val isEmpty: Boolean get() = networkName == null && bssid == null
@@ -33,6 +44,8 @@ class ShellHotspot(
         interfaceName?.let { append("，网卡 ").append(it) }
         band?.let { append("，").append(it.label) }
         if (channel > 0) append("，第 ").append(channel).append(" 信道")
+        append("，加密 ").append(LocalHotspotRules.securityOf(securityType).label)
+        append("，关联站点 ").append(if (stations.isEmpty()) "没读到" else "${stations.size} 个（${stationSource}）")
         append(")")
     }
 }

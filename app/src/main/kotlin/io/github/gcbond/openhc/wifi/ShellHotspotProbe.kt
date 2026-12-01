@@ -93,6 +93,9 @@ internal class ShellHotspotProbe(
             band = LocalHotspotRules.bandOfReported(channel, fields["band"]),
             channel = channel,
             source = fields["src"]?.takeIf { it.isNotEmpty() && it != "-" } ?: "未知通道",
+            securityType = fields["sec"]?.trim()?.toIntOrNull(),
+            stations = stationsOf(fields["sta"]),
+            stationSource = fields["staSrc"]?.takeIf { it.isNotEmpty() && it != "-" } ?: "-",
         )
         Log.i(TAG, "本机 ADB 读到热点信息：$hotspot")
         if (!hotspot.isEmpty) remember(hotspot)
@@ -113,6 +116,10 @@ internal class ShellHotspotProbe(
             latestAt = SystemClock.elapsedRealtime()
         }
     }
+
+    /** 小程序给出的关联站点（逗号分隔的 MAC）；"-" 或空 → 空列表，表示没读到，不推断。 */
+    private fun stationsOf(value: String?): List<String> =
+        value?.split(',')?.mapNotNull { MacText.normalize(it) }?.filter { it.isNotEmpty() } ?: emptyList()
 
     private fun decode(value: String?): String? {
         val text = value?.takeIf { it.isNotEmpty() } ?: return null
