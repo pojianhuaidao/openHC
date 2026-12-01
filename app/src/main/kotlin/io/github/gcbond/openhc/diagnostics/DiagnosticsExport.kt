@@ -93,7 +93,14 @@ internal object DiagnosticsExport {
 
     private fun writeReport(app: Context, out: OutputStream, now: Date) {
         val writer = out.bufferedWriter(Charsets.UTF_8)
-        writer.write(DiagnosticsReport.header(facts(app, now)))
+        // 现场快照要跑一次车机本机的 ADB（几秒），先取：摘要里要报它到底取到没取到。
+        val snapshot = HotspotSnapshot.collect(app)
+        writer.write(DiagnosticsReport.header(facts(app, now, snapshot.summary)))
+        writer.write(DiagnosticsReport.section("网络现场快照（车机本机 ADB，shell 身份；只读，不启停热点、不改设置）"))
+        for (line in snapshot.lines) {
+            writer.write(DiagnosticsReport.redact(line))
+            writer.write("\n")
+        }
         LogRecorder.crashFile()?.let {
             writer.write(DiagnosticsReport.section("上次崩溃的记录"))
             copy(it, writer)
@@ -114,7 +121,7 @@ internal object DiagnosticsExport {
         }
     }
 
-    private fun facts(app: Context, now: Date): List<Pair<String, String>> {
+    private fun facts(app: Context, now: Date, snapshot: String): List<Pair<String, String>> {
         val sdk = Build.VERSION.SDK_INT
         val wireless = WirelessPreferences(app)
         val metrics = app.resources.displayMetrics
@@ -133,6 +140,7 @@ internal object DiagnosticsExport {
             "只用数据线连接" to yesNo(wireless.wiredOnly),
             "无线方式" to "车机自带热点（车机没开就自动打开；本版不做本地热点与直连组）",
             "车机热点配置" to hotspotFact(app),
+            "网络现场快照" to snapshot,
             "自建热点（备选路线）" to HotspotProbe.planBFact(app),
             "自动连接手机" to yesNo(wireless.connectOnBluetooth),
             "用无线连成功过的手机" to "${wireless.knownPhones.size} 台",

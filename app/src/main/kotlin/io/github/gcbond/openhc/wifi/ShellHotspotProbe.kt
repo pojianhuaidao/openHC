@@ -96,6 +96,10 @@ internal class ShellHotspotProbe(
             securityType = fields["sec"]?.trim()?.toIntOrNull(),
             stations = stationsOf(fields["sta"]),
             stationSource = fields["staSrc"]?.takeIf { it.isNotEmpty() && it != "-" } ?: "-",
+            liveFrequencyMhz = fields["liveFreq"]?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: 0,
+            liveBssid = fields["liveBssid"]?.takeIf { it.isNotEmpty() && it != "-" }?.let { MacText.normalize(it) },
+            liveClients = fields["liveClients"]?.trim()?.toIntOrNull() ?: -1,
+            liveSource = fields["liveSrc"]?.takeIf { it.isNotEmpty() && it != "-" } ?: "-",
         )
         Log.i(TAG, "本机 ADB 读到热点信息：$hotspot")
         if (!hotspot.isEmpty) remember(hotspot)

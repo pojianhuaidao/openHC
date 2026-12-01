@@ -161,7 +161,7 @@ class CarHotspot(
         // shell 身份也是「系统真值」：普通应用读网卡 MAC 一律给 02:00:00:00:00:00。三者都没有就是没有真值。
         val manualBssid = settings.manualBssid
         val shellHotspot = ShellHotspotHolder.cached()
-        val shellBssid = shellHotspot?.bssid
+        val shellBssid = shellHotspot?.bssid ?: shellHotspot?.liveBssid
         var bssidPick: Pair<String, HotspotMacSource>? = when {
             shellBssid != null -> shellBssid to HotspotMacSource.SHELL
             reported.bssid != null -> reported.bssid to HotspotMacSource.REPORTED
@@ -169,13 +169,17 @@ class CarHotspot(
             else -> null
         }
         val manualFrequency = LocalHotspotRules.frequencyOfManualChannel(settings.manualChannel) ?: 0
-        // shell 身份读到的信道也是系统真值（就是系统热点配置里的信道），按信道号换算中心频率，和 BSSID 一样排第一。
+        // 系统热点的实时频率（dumpsys 的 SoftApInfo）排第一：它是「热点现在真正开在哪个频率」的唯一真值。
+        // 配置信道会骗人：2026-12 实车配置写第 3 信道（2422 MHz），系统实际开在 5180 MHz，按配置下发手机永远连不上。
+        val liveFrequency = shellHotspot?.liveFrequencyMhz ?: 0
+        // shell 身份读到的信道是系统热点配置里的信道，只有实时值读不到时才用它换算。
         val shellFrequency = shellHotspot?.let { hotspot ->
             val band = LocalHotspotRules.bandOfReported(hotspot.channel, null) ?: hotspot.band
             if (band == null) null else LocalHotspotRules.frequencyOf(hotspot.channel, band)
         } ?: 0
-        // 频率的真值顺序：本机 ADB 读到的信道 > 系统回报的真实频率 > 设置页手填的信道。
+        // 频率的真值顺序：系统热点实时频率 > 本机 ADB 读到的配置信道 > 系统回报的真实频率 > 设置页手填的信道。
         var frequencyPick: Pair<Int, HotspotFrequencySource>? = when {
+            liveFrequency > 0 -> liveFrequency to HotspotFrequencySource.LIVE
             shellFrequency > 0 -> shellFrequency to HotspotFrequencySource.SHELL
             reported.frequencyMhz > 0 -> reported.frequencyMhz to HotspotFrequencySource.REPORTED
             manualFrequency > 0 -> manualFrequency to HotspotFrequencySource.MANUAL
@@ -245,7 +249,17 @@ class CarHotspot(
         } else {
             log("系统没给热点 BSSID（${reported.missingReason ?: "原因不明"}）：连接串用 ${macSource.label}" + if (macSource == HotspotMacSource.MANUAL) "，设置页手填的值生效" else "")
         }
-        if (reported.frequencyMhz > 0) {
+        if (frequencySource == HotspotFrequencySource.LIVE) {
+            // 实时值和配置信道不一致是常态（配置写第 3 信道、系统开在 5180），把两边都写清楚，别让人以为日志自相矛盾。
+            log(
+                "系统热点实时频率 $frequency MHz（信道 ${channelOf(frequency)}）：连接串按这个值下发" +
+                    if (reported.frequencyMhz > 0 && reported.frequencyMhz != frequency) {
+                        "；系统回调报的是 ${reported.frequencyMhz} MHz，以系统热点的实际值为准"
+                    } else {
+                        ""
+                    },
+            )
+        } else if (reported.frequencyMhz > 0) {
             log("系统回报热点频率 ${reported.frequencyMhz} MHz（信道 ${channelOf(reported.frequencyMhz)}）")
         } else if (frequencySource == HotspotFrequencySource.MANUAL) {
             log("系统没给热点频率：按设置页手填的信道 ${settings.manualChannel} 报 $frequency MHz")
@@ -288,7 +302,12 @@ class CarHotspot(
         if (watchTicks <= FAST_PROBE_TICKS || watchTicks % WATCH_PROBE_EVERY == 0) {
             val shell = ShellHotspotHolder.cached()
             val line = try {
-                HotspotProbe.joinFact(current.interfaceName, shell?.stations.orEmpty(), shell?.stationSource ?: "-")
+                HotspotProbe.joinFact(
+                    current.interfaceName,
+                    shell?.stations.orEmpty(),
+                    shell?.stationSource ?: "-",
+                    shell?.liveClients ?: -1,
+                )
             } catch (e: Throwable) {
                 "热点复盘没能做完（${e.message ?: e.javaClass.simpleName}）"
             }

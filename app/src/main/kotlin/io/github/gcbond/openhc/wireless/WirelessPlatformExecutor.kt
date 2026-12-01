@@ -77,10 +77,26 @@ internal class WirelessPlatformExecutor(
     private val results: WirelessResults,
     private val onEvent: (WirelessEvent) -> Unit,
     private val log: (String) -> Unit,
+    /**
+     * 连接途中抓一次网络现场（热点开着的时候才抓得到：热点一关，关联站点和 DHCP 租约就没了）。
+     * 由调用方决定抓到的东西往哪写；这里只在「连接串已发给手机」时叫一次，不阻塞协议线程。
+     */
+    private val probeSnapshot: (() -> Unit)? = null,
 ) {
     private val lock = Any()
     private val listeners = HashMap<Int, RfcommEndpoint>()
     private val connections = HashMap<Int, RfcommEndpoint>()
+
+    /** 这次会话是否已经抓过现场（一个会话只抓一次：连接串只发一次，重发也不重复抓）。 */
+    @Volatile
+    private var snapshotTaken = false
+
+    private fun takeSnapshotOnce() {
+        val probe = probeSnapshot ?: return
+        if (snapshotTaken) return
+        snapshotTaken = true
+        probe()
+    }
 
     /** 开着的热点：会话给的 id → 平台的热点。 */
     private val hotspots = HashMap<Int, LocalHotspotHandle>()
@@ -132,6 +148,8 @@ internal class WirelessPlatformExecutor(
                             "频率来源：${hotspot?.frequencySource?.label ?: "未知"}",
                     )
                     hotspot?.let { log(HotspotProbe.portFact(it.localIp, output.port)) }
+                    // 热点这会儿还开着：趁现在抓一次网络现场，手机到底连上来没有、有没有拿到地址，事后才有据可查。
+                    takeSnapshotOnce()
                 }
                 onEvent(output)
             }

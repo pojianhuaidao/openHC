@@ -31,9 +31,23 @@ class ShellHotspot(
     val stations: List<String> = emptyList(),
     /** 关联站点是怎么读到的（`iw`、`debugfs`、`-` 表示没读到）。 */
     val stationSource: String = "",
+    /**
+     * 系统软热点**实际**开着的频率，单位 MHz；0 = 没读到。
+     *
+     * 与 [channel] 的区别是这条最重要的一条：`channel` 是系统热点配置里写的那个，车机开热点时会自己挑频段。
+     * 2026-12 实车：配置第 3 信道（2422 MHz），系统实际开在 5180 MHz（36 信道）。连接串按配置信道写 2.4 GHz，
+     * 手机就去找一个开在 5 GHz 的网，一直不上来。实时值来自 `dumpsys wifi` 的 `SoftApInfo`，下标写成 `live` 前缀。
+     */
+    val liveFrequencyMhz: Int = 0,
+    /** 系统软热点实时的 BSSID（`SoftApInfo` 里那个），没读到 null。 */
+    val liveBssid: String? = null,
+    /** 系统报的最近一次热点状态变化后的客户端数：-1 = 没读到、0 = 一个都没有、>0 = 有手机连在热点上。 */
+    val liveClients: Int = -1,
+    /** 实时状态是怎么读到的（`dumpsys`、`-` 表示没读到）。 */
+    val liveSource: String = "",
 ) {
     /** 什么都没读到。 */
-    val isEmpty: Boolean get() = networkName == null && bssid == null
+    val isEmpty: Boolean get() = networkName == null && bssid == null && liveFrequencyMhz == 0
 
     override fun toString(): String = buildString {
         append("ShellHotspot(")
@@ -44,6 +58,8 @@ class ShellHotspot(
         interfaceName?.let { append("，网卡 ").append(it) }
         band?.let { append("，").append(it.label) }
         if (channel > 0) append("，第 ").append(channel).append(" 信道")
+        if (liveFrequencyMhz > 0) append("，系统实际 ").append(liveFrequencyMhz).append(" MHz")
+        if (liveClients >= 0) append("，热点上 ").append(liveClients).append(" 个客户端")
         append("，加密 ").append(LocalHotspotRules.securityOf(securityType).label)
         append("，关联站点 ").append(if (stations.isEmpty()) "没读到" else "${stations.size} 个（${stationSource}）")
         append(")")

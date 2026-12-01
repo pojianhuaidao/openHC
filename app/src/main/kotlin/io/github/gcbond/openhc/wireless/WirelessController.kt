@@ -36,6 +36,7 @@ import io.github.gcbond.openhc.core.session.WirelessEvent
 import io.github.gcbond.openhc.core.session.WirelessReceiverConfig
 import io.github.gcbond.openhc.core.session.WirelessReceiverSession
 import io.github.gcbond.openhc.core.session.WirelessRunnerBridge
+import io.github.gcbond.openhc.diagnostics.HotspotSnapshot
 import io.github.gcbond.openhc.input.MediaKeys
 import io.github.gcbond.openhc.platform.bluetooth.BleBeacon
 import io.github.gcbond.openhc.platform.bluetooth.BluetoothStatus
@@ -999,6 +1000,20 @@ class WirelessController(
             results = results,
             onEvent = { event -> onWirelessEvent(this, event) },
             log = { Log.i(TAG, "[$id] $it") },
+            // 连接串发出去以后等几秒（手机要时间关联、拿地址），趁热点还开着抓一次网络现场写进日志：
+            // 失败以后再导出诊断，热点早关了，关联站点和租约都读不到，所以要在连接过程中抓。
+            probeSnapshot = {
+                Thread({
+                    try {
+                        Thread.sleep(SNAPSHOT_DELAY_MS)
+                    } catch (interrupted: InterruptedException) {
+                        return@Thread
+                    }
+                    val snapshot = HotspotSnapshot.collect(app, full = false)
+                    Log.i(TAG, "[$id] 连接中网络现场：${snapshot.summary}")
+                    for (line in snapshot.lines) Log.i(TAG, "[$id] 现场｜$line")
+                }, "HiCar-Wireless-$id-snapshot").apply { isDaemon = true }.start()
+            },
         )
         val bridge: WirelessRunnerBridge = WirelessRunnerBridge(
             session,
@@ -1344,6 +1359,9 @@ class WirelessController(
         const val SURFACE_WAIT_MS = 1_500L
 
         const val TAG = "HiCar-Wireless"
+
+        /** 连接串发给手机后等这么久再抓网络现场：手机要先关联上热点、再拿地址，抓早了什么都没有。 */
+        const val SNAPSHOT_DELAY_MS = 6_000L
 
         /** 与有线共用同一份配对记录：同一台手机有线、无线配一次就行。 */
         const val TRUST_DIR = "trust"

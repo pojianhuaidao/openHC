@@ -11,6 +11,8 @@ import java.lang.reflect.Method;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 车机热点信息的命令行入口。由 HiCar 经车机本机的网络 ADB、以 shell 身份运行：
@@ -37,7 +39,7 @@ public final class HotspotInfoMain {
     public static final String HEADER = "HICAR_HOTSPOT_INFO";
     public static final String READ = "read";
 
-    private static final long DEADLINE_MS = 12_000L;
+    private static final long DEADLINE_MS = 15_000L;
     private static final int SHELL_UID = 2000;
     private static final int ROOT_UID = 0;
     private static final Charset UTF8 = Charset.forName("UTF-8");
@@ -50,6 +52,21 @@ public final class HotspotInfoMain {
         "/data/misc/wifi/softap.conf",
         "/data/vendor/wifi/softap.conf",
     };
+
+    /**
+     * 读系统软热点实时状态的命令：只要跟热点实例有关的那几行。
+     *
+     * `dumpsys wifi` 全量输出有几百 KB，整段读回来既慢又没必要；这里只筛出当前 `SoftApInfo`（真正的频率与 BSSID）
+     * 和 `mSoftApTetheredEvents`（最近一次事件的客户端数、频率）。
+     */
+    private static final String LIVE_COMMAND =
+        "dumpsys wifi 2>&1 | grep -iE 'SoftApInfo|mSoftApTetheredEvents|channel_frequency|num_connected_clients'";
+
+    /** `SoftApInfo{bandwidth= 4, frequency= 5180,bssid=7e:...}`：花括号里那段。 */
+    private static final Pattern LIVE_BLOCK = Pattern.compile("SoftApInfo\\{([^}]*)\\}");
+
+    /** `mSoftApTetheredEvents` 里的一条事件（整行）。 */
+    private static final Pattern LIVE_EVENT = Pattern.compile("event_type=\\d+[^\\n]*");
 
     /** 最像热点的网卡名前缀（排前面先试）。 */
     private static final String[] AP_PREFIXES = {"ap", "softap", "swlan", "uap", "wlan", "wl", "wifi"};
@@ -180,7 +197,13 @@ public final class HotspotInfoMain {
             }
         }
 
-        if (ssid == null && bssid == null && iface == null) return new String[]{"NONE", "-"};
+        // 5. 系统软热点的实时状态：热点真正开在哪个频率、哪个 BSSID、连了几个客户端（dumpsys wifi）。
+        // 配置里的信道和实际开的信道可以不一样（实测配置 3 信道、实际 5180 MHz），所以这一段是频率的唯一真值来源。
+        String[] live = liveFacts();
+
+        if (ssid == null && bssid == null && iface == null && "0".equals(live[0]) && "-".equals(live[1])) {
+            return new String[]{"NONE", "-"};
+        }
 
         StringBuilder detail = new StringBuilder();
         detail.append("src=").append(source);
@@ -195,6 +218,10 @@ public final class HotspotInfoMain {
         String[] stations = stationFact(iface);
         detail.append("|sta=").append(stations[0]);
         detail.append("|staSrc=").append(stations[1]);
+        detail.append("|liveFreq=").append(live[0]);
+        detail.append("|liveBssid=").append(live[1]);
+        detail.append("|liveClients=").append(live[2]);
+        detail.append("|liveSrc=").append(live[3]);
         return new String[]{"OK", detail.toString()};
     }
 
@@ -402,6 +429,84 @@ public final class HotspotInfoMain {
         }
         if (macs.size() > 8) text.append(",+").append(macs.size() - 8);
         return text.toString();
+    }
+
+    // ---------------------------------------------------------------- 系统软热点实时状态
+
+    /**
+     * 系统软热点的实时状态，返回 {实际频率 MHz, 实际 BSSID, 客户端数, 读法}；读不到给 {"0", "-", "-1", "-"}。
+     *
+     * 为什么非要这一段：系统热点配置（`getSoftApConfiguration`）里的信道只是「配置里写的那个」，车机开热点时
+     * 会自己挑别的频段（2026-12 实车：配置信道 3 / 2422 MHz，实际开在 5180 MHz 36 信道）。按配置信道下发的
+     * 连接串手机照着找网就是找不到——这就是「热点开着、手机一直不上来」的真正原因。`dumpsys wifi` 里的
+     * `SoftApInfo` 才是系统自己报的实际值。
+     *
+     * 客户端数取 `mSoftApTetheredEvents` 里时间戳最大的那条：它就是最近一次热点状态变化后的连接数，
+     * 比按蓝牙 MAC 去 ARP 里找靠谱（手机连热点常用随机 MAC，与蓝牙地址对不上）。
+     */
+    private static String[] liveFacts() {
+        String output = exec("/system/bin/sh", "-c", LIVE_COMMAND);
+        if (output == null || output.trim().isEmpty()) return new String[]{"0", "-", "-1", "-"};
+        int frequency = 0;
+        String bssid = "-";
+        // 当前活跃的 SoftApManager 排在 dumpsys 最前面，停掉的那些 map 是空的：取第一个带合法频率的即可。
+        Matcher blocks = LIVE_BLOCK.matcher(output);
+        while (blocks.find()) {
+            String body = blocks.group(1);
+            int value = intOf(body, "frequency");
+            if (!isChannelFrequency(value)) continue;
+            frequency = value;
+            String mac = macOf(body, "bssid");
+            if (usableMac(mac)) bssid = norm(mac);
+            break;
+        }
+        int clients = -1;
+        int eventFrequency = 0;
+        long newest = -1L;
+        Matcher events = LIVE_EVENT.matcher(output);
+        while (events.find()) {
+            String body = events.group();
+            long stamp = longOf(body, "time_stamp_millis");
+            if (stamp < newest) continue;
+            newest = stamp;
+            int count = intOf(body, "num_connected_clients");
+            if (count >= 0) clients = count;
+            int value = intOf(body, "channel_frequency");
+            if (isChannelFrequency(value)) eventFrequency = value;
+        }
+        if (frequency == 0) frequency = eventFrequency;
+        boolean any = frequency > 0 || !"-".equals(bssid) || clients >= 0;
+        return new String[]{String.valueOf(frequency), bssid, String.valueOf(clients), any ? "dumpsys" : "-"};
+    }
+
+    private static int intOf(String text, String key) {
+        Matcher matcher = Pattern.compile(key + "\\s*=\\s*(-?\\d+)").matcher(text);
+        if (!matcher.find()) return -1;
+        try {
+            return Integer.parseInt(matcher.group(1));
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    private static long longOf(String text, String key) {
+        Matcher matcher = Pattern.compile(key + "\\s*=\\s*(-?\\d+)").matcher(text);
+        if (!matcher.find()) return -1L;
+        try {
+            return Long.parseLong(matcher.group(1));
+        } catch (NumberFormatException e) {
+            return -1L;
+        }
+    }
+
+    private static String macOf(String text, String key) {
+        Matcher matcher = Pattern.compile(key + "\\s*=\\s*([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})").matcher(text);
+        return matcher.find() ? matcher.group(1) : null;
+    }
+
+    /** 是不是一个真实信道频率（2.4 GHz 的 14 个信道 + 5 GHz 段）。 */
+    private static boolean isChannelFrequency(int value) {
+        return (value >= 2412 && value <= 2484) || (value >= 4900 && value <= 5925);
     }
 
     // ---------------------------------------------------------------- 工具

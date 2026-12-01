@@ -63,6 +63,7 @@ object HotspotProbe {
             HotspotMacSource.PLACEHOLDER -> "占位值，手机找不到这个热点"
         }
         val frequency = when (frequencySource) {
+            HotspotFrequencySource.LIVE -> "本机 ADB 读到的系统热点实时频率（热点现在真正开着的那个）"
             HotspotFrequencySource.SHELL -> "本机 ADB 读的信道换算的"
             HotspotFrequencySource.REPORTED, HotspotFrequencySource.CONFIGURED -> "系统报的"
             HotspotFrequencySource.MANUAL -> "按设置页手填的信道换算的"
@@ -83,8 +84,26 @@ object HotspotProbe {
      * 关联站点是这轮唯一能一锤定音的证词：[stations] 非空就说明手机已经连上热点（问题在数据端口或手机自己退出），
      * 空且 [stationSource] 是读法名就说明手机真没连上来（口令/加密方式不符）。读不到就如实写读不到，不当成没连上。
      */
-    fun joinFact(iface: String, stations: List<String> = emptyList(), stationSource: String = "-"): String =
-        "热点复盘｜${ifaceFact(iface)}；${arpFact(iface)}；${stationFact(stations, stationSource)}"
+    fun joinFact(
+        iface: String,
+        stations: List<String> = emptyList(),
+        stationSource: String = "-",
+        liveClients: Int = -1,
+    ): String =
+        "热点复盘｜${ifaceFact(iface)}；${systemFact(liveClients)}；${arpFact(iface)}；" +
+            stationFact(stations, stationSource)
+
+    /**
+     * 系统自己报的客户端数（`dumpsys wifi` 里最近一次热点事件）。
+     *
+     * 这条比关联站点更硬：手机连热点常用随机 MAC，用蓝牙地址去 ARP 里找必然对不上（2026-12 实车就是这么误判成
+     * 「手机没上来」的）；而系统的客户端数只认「热点上挂了几个设备」，跟 MAC 是不是同一个无关。
+     */
+    private fun systemFact(liveClients: Int): String = when {
+        liveClients > 0 -> "系统报热点上有 $liveClients 个客户端：手机已经连上热点"
+        liveClients == 0 -> "系统报热点上 0 个客户端：手机还没连上来"
+        else -> "系统报的客户端数读不到"
+    }
 
     private fun stationFact(stations: List<String>, source: String): String = when {
         stations.isNotEmpty() ->
