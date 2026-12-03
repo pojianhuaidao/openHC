@@ -13,6 +13,7 @@
     <string name="settings_wireless_mode_hotspot_text">默认，不用设置；车机原来的 WiFi 会断</string>
     <string name="settings_wireless_mode_direct_text">车机原来的 WiFi 不断</string>
     <string name="settings_wireless_mode_car_text">最流畅，要填车机热点名和密码</string>
+    <string name="settings_wireless_mode_direct_group_text">车机自己建组，手机按组加入</string>
     <string name="settings_car_hotspot_auto_summary">连接时自动打开，断开后关掉</string>
     <string name="settings_car_hotspot_rebuild_summary">手机总是连不上旧热点时打开</string>
     <string name="settings_scan_pause_summary">画面、音乐卡顿时可以打开</string>

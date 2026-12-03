@@ -55,10 +55,21 @@ internal class WirelessSettingsState(context: Context) {
     var carHotspotChannel by mutableStateOf(prefs.carHotspotChannel)
         private set
 
+    /** 无线方式：true 走 WiFi 直连组（试验），false 走车机自带热点。 */
+    var directGroup by mutableStateOf(prefs.directGroupMode)
+        private set
+
     fun changeWiredOnly(value: Boolean) {
         wiredOnly = value
         prefs.wiredOnly = value
         controller?.onWiredOnlyChanged()
+    }
+
+    fun changeDirectGroup(value: Boolean) {
+        if (directGroup == value) return
+        directGroup = value
+        prefs.directGroupMode = value
+        controller?.onWirelessModeChanged()
     }
 
     fun changeCarHotspotName(value: String) {
@@ -126,32 +137,45 @@ internal fun ConnectOnBluetoothSetting(state: WirelessSettingsState) {
 }
 
 /**
- * 无线方式固定为「车机自带热点」：本定制版只留这一条路，车机开热点与 5 GHz 直连都已裁掉，
- * 界面上不再给切换入口，只把这条路自己的设置（热点名、密码、BSSID、信道、自动打开、连接前重开、扫描暂停）摆出来。
+ * 无线方式：默认「车机自带热点」（车主在车机设置里开热点，HiCar 用它的热点名密码加入），
+ * 另有试验路「WiFi 直连组」（车机自己建组做组主，把这个组发给手机加入）。
+ *
+ * 两条路的设置各自挂在选中的卡片下面：车机自带热点显示热点名、密码、BSSID、信道、自动打开、连接前重开、扫描暂停；
+ * 直连组只有一段说明——组名和口令由车机建组时生成，不用填。
  */
 @Composable
 internal fun WirelessModeSetting(state: WirelessSettingsState) {
+    val direct = state.directGroup
     CardChoiceRow(
         title = stringResource(R.string.settings_wireless_mode),
-        summary = stringResource(R.string.settings_wireless_mode_fixed_summary),
+        summary = stringResource(R.string.settings_wireless_mode_summary),
         options = listOf(
             CardOption(
                 stringResource(R.string.settings_wireless_mode_car),
                 stringResource(R.string.settings_wireless_mode_car_text),
             ),
+            CardOption(
+                stringResource(R.string.settings_wireless_mode_direct_group),
+                stringResource(R.string.settings_wireless_mode_direct_group_text),
+                stringResource(R.string.settings_wireless_mode_direct_group_tag),
+            ),
         ),
-        selected = 0,
+        selected = if (direct) 1 else 0,
         // 这条方式自己的设置放在卡片下面的面板里（见 CardChoiceRow）。
-        detail = {
+        detail = { index ->
             {
-                DetailNote(stringResource(R.string.settings_wireless_mode_car_note))
-                CarHotspotFields(state)
-                CarHotspotAutoSetting()
-                CarHotspotRebuildSetting()
-                ScanPauseSetting()
+                if (index == 1) {
+                    DetailNote(stringResource(R.string.settings_wireless_mode_direct_group_note))
+                } else {
+                    DetailNote(stringResource(R.string.settings_wireless_mode_car_note))
+                    CarHotspotFields(state)
+                    CarHotspotAutoSetting()
+                    CarHotspotRebuildSetting()
+                    ScanPauseSetting()
+                }
             }
         },
-        onSelect = { },
+        onSelect = { state.changeDirectGroup(it == 1) },
     )
 }
 

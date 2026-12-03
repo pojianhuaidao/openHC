@@ -11,6 +11,9 @@
     <string name="settings_wireless_mode_hotspot">车机开热点</string>
     <string name="settings_wireless_mode_direct">5 GHz 直连</string>
     <string name="settings_wireless_mode_car">车机自带热点</string>
+    <string name="settings_wireless_mode_direct_group">WiFi 直连组</string>
+    <string name="settings_wireless_mode_direct_group_tag">试验</string>
+    <string name="settings_wireless_mode_direct_group_note">车机的 WiFi 要开着。连接时车机自己建一个直连组当组主，把这个组（组名、口令、组主地址、频率）发给手机，手机按直连组加入后再连车机的端口。建组期间车机原来的 WiFi 和车机自带热点会断开，连不上就换回「车机自带热点」。下次无线连接生效。</string>
     <string name="settings_wireless_mode_car_note">名称和密码留空时自动从车机系统里读，一般不用填。热点要开着，或者打开下面的「自动打开车机热点」。</string>
     <string name="settings_car_hotspot_name">车机热点名（留空自动读取）</string>
     <string name="settings_car_hotspot_password">车机热点密码（留空自动读取）</string>
@@ -30,7 +33,7 @@
     <string name="wireless_network_line">方式：车机开热点（车机原来连的 WiFi 会断开）</string>
     <string name="wireless_network_line_car">方式：车机自带热点（车机热点要开着）</string>
     <string name="wireless_network_line_car_auto">方式：车机自带热点（连接时自动打开）</string>
-    <string name="wireless_network_line_direct">方式：5 GHz 直连（车机 WiFi 要开着）</string>
+    <string name="wireless_network_line_direct">方式：WiFi 直连组（车机建组，手机按组加入）</string>
     <string name="wireless_hint_negotiating_hotspot">认证成功，车机正在开热点，和手机商量 WiFi…</string>
     <string name="wireless_hint_sending_hotspot">车机热点已打开，正在把热点信息发给手机…</string>
     <string name="wireless_hint_waiting_join_hotspot">等手机连上车机热点…（手机开着热点的话会被关掉）</string>

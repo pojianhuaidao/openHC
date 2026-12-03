@@ -31,24 +31,32 @@ class WirelessPreferences(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_CONNECT_ON_BLUETOOTH, value) }
 
     /**
-     * WiFi 直连已从本定制版裁掉：恒为 false。
+     * 无线方式：`true` 走 WiFi 直连组（车机建组做组主，试验路），`false` 走车机自带热点（默认，原来的唯一一条路）。
      *
-     * 旧版本存下的 [KEY_WIFI_DIRECT] 不再读取——老用户身上残留的直连设置会让第一次连接走去直连组，
-     * 车机 WiFi 关着时必然失败，与本定制版「只走车机自带热点」相反。
+     * 直连组把「手机加入哪个网络」这一段换成官方 HiCar 的直连组方式：车机建组，把组名、组主 MAC、口令、频率写进
+     * 「直连：」格式的连接串发给手机，手机按直连组加入后再连车机的 TCP 端口。热点名密码、蓝牙认证、端口监听、
+     * 连接串下发的时机都不变，只是换了一个网络。
+     *
+     * 用新键 [KEY_DIRECT_GROUP]，不读旧版本存下的 [KEY_WIFI_DIRECT]：老用户身上残留的直连设置会让第一次连接直接走去直连组。
+     * 改完下次无线连接生效（和其他「下次生效」的设置一样，开始时读定）。
      */
-    val wifiDirect: Boolean get() = false
+    var directGroupMode: Boolean
+        get() = prefs.getBoolean(KEY_DIRECT_GROUP, false)
+        set(value) = prefs.edit { putBoolean(KEY_DIRECT_GROUP, value) }
 
-    /** 直连组已裁掉，恒为 false。无线连接只走车机自带热点这一条路。 */
-    val usesWifiDirect: Boolean get() = false
+    /** 走直连组时为 true。旧版本存下的 [KEY_WIFI_DIRECT] 不再读取。 */
+    val wifiDirect: Boolean get() = directGroupMode
+
+    /** 走直连组时为 true：这时 [carHotspotSettings] 一律返回 null，连接改建直连组。 */
+    val usesWifiDirect: Boolean get() = directGroupMode
 
     /**
-     * 无线方式写死为「车机自带热点」：恒为 true，界面与代码都不再提供别的路。
+     * 无线方式是不是「车机自带热点」：默认 true；切到直连组时为 false。
      *
-     * 车主先在车机设置里打开车机自带的热点，HiCar 不开本地热点，用 [carHotspotSettings] 给出的热点名、密码和频段。
-     * 车机开热点（本地热点）与 WiFi 直连两条路已裁掉，旧版本存下的 [KEY_CAR_HOTSPOT] 值不再读取：
-     * 否则老用户身上关着的键会让连接落到车机自开热点，车机系统热点开着时必然开热点失败。
+     * 为 true 时车主先在车机设置里打开车机自带的热点，HiCar 不开本地热点，用 [carHotspotSettings] 给出的热点名、密码和频段。
+     * 旧版本存下的 [KEY_CAR_HOTSPOT] 值不再读取（见 [carHotspotSettings]）。
      */
-    val carHotspot: Boolean get() = true
+    val carHotspot: Boolean get() = !directGroupMode
 
     /** 车机自带热点的名称（车主填的，原样）。 */
     var carHotspotName: String
@@ -208,6 +216,9 @@ class WirelessPreferences(context: Context) {
         private const val FILE = "hicar-wireless"
         private const val KEY_WIRED_ONLY = "wired_only"
         private const val KEY_WIFI_DIRECT = "wifi_direct"
+
+        /** 无线方式：车机自带热点（默认）还是 WiFi 直连组（[directGroupMode]）。 */
+        private const val KEY_DIRECT_GROUP = "direct_group_mode"
         private const val KEY_CAR_HOTSPOT = "car_hotspot"
         private const val KEY_CAR_HOTSPOT_NAME = "car_hotspot_name"
         private const val KEY_CAR_HOTSPOT_PASSWORD = "car_hotspot_password"

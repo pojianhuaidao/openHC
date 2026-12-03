@@ -356,6 +356,16 @@ class WirelessController(
         // 手机已经连上的无线连接照常进行到结束，之后不再做无线。
     }
 
+    /**
+     * 设置里换了无线方式（车机自带热点 ↔ WiFi 直连组）：断了的热点待机和空闲说明照新方式来。
+     *
+     * 正在进行的连接不改（开始时就把网络方式定下了），下次连接生效。
+     */
+    fun onWirelessModeChanged() = post {
+        syncHotspotStandby()
+        refreshIdleStatus(if (wirelessPrefs.usesWifiDirect) "切到 WiFi 直连组" else "切到车机自带热点")
+    }
+
     /** 设置里切了「自动连接手机」。 */
     fun onConnectOnBluetoothChanged() = post {
         syncBluetoothReceiver()
