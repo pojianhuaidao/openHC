@@ -79,6 +79,7 @@ internal fun HomeScreen(
     wirelessActions: WirelessActions,
     onShowProjection: () -> Unit,
     onOpenSettings: () -> Unit,
+    onExit: () -> Unit,
 ) {
     val context = LocalContext.current
     val prefs = remember(context) { WirelessPreferences(context) }
@@ -105,7 +106,7 @@ internal fun HomeScreen(
                     .then(if (fill) Modifier else Modifier.verticalScroll(rememberScrollState()))
                     .padding(horizontal = side),
             ) {
-                HomeTopBar(onOpenSettings, Modifier.padding(top = if (compact) 10.dp else 18.dp))
+                HomeTopBar(onOpenSettings, onExit, Modifier.padding(top = if (compact) 10.dp else 18.dp))
                 IdentityHomeNotice(identity, Modifier.padding(top = gap))
                 WifiRestoreCard(Modifier.padding(top = gap))
                 HomeBanners(wiredState, wireless, wiredOnly, wirelessActions, Modifier.padding(top = gap))
@@ -131,12 +132,14 @@ internal fun HomeScreen(
 
 /** 顶栏：左边「设置」（靠近驾驶位，和设置页的「返回」同一位置），正中深浅色切换，右边应用标记和名称。 */
 @Composable
-private fun HomeTopBar(onOpenSettings: () -> Unit, modifier: Modifier = Modifier) {
+private fun HomeTopBar(onOpenSettings: () -> Unit, onExit: () -> Unit, modifier: Modifier = Modifier) {
     TopBar(
         start = { TopBarButton(stringResource(R.string.action_settings), onOpenSettings, glyph = Glyphs.Gear) },
         end = {
             AppMark()
             PageTitle(stringResource(R.string.app_name))
+            // 退出：停连接、按原配置重新打开车机热点，然后结束进程（见 MainActivity.exitApp）。
+            TopBarButton(stringResource(R.string.action_exit), onExit, glyph = Glyphs.Power)
         },
         modifier = modifier,
     )

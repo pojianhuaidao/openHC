@@ -162,7 +162,7 @@ class WifiDirectGroupOwner(
         if (!on) {
             return fail(
                 "车机 WiFi 关着，建不了直连组（等了 ${WIFI_ON_WAIT_MS / 1000} 秒也没开）。" +
-                    "先在车机设置里打开 WiFi 再连，或者把「无线方式」改回「车机自带热点」",
+                    "先在车机设置里打开 WiFi，再点一次开始",
             )
         }
         val station = stationFrequency()
@@ -277,13 +277,13 @@ class WifiDirectGroupOwner(
                 }
             },
         )
-        if (problem != null) return fail("这台车机的系统不能指定直连信道（$problem），用不了直连，请改回「车机开热点」")
+        if (problem != null) return fail("这台车机的系统不能指定直连信道（$problem），建不了直连组")
         // 设置已经发给系统：不论结果如何，收尾时都设回不限制。系统里直连没开时，这个设置不回话（成功失败都不回）。
         pinned = true
         handler.postDelayed({
             if (stopped || stage != Stage.CREATING || request != pinRequest) return@postDelayed
             pinRequest++
-            fail("指定直连信道 ${PIN_WAIT_MS / 1000} 秒没有回话（车机的 WiFi 直连多半没开），用不了直连，请改回「车机开热点」")
+            fail("指定直连信道 ${PIN_WAIT_MS / 1000} 秒没有回话（车机的 WiFi 直连多半没开）：在车机设置里确认 WiFi 直连开着，再点一次开始")
         }, PIN_WAIT_MS)
     }
 

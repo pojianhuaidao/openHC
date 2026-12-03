@@ -11,6 +11,7 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -55,9 +56,11 @@ import io.github.gcbond.openhc.ui.ReconnectReminderDialog
 import io.github.gcbond.openhc.ui.SettingsScreen
 import io.github.gcbond.openhc.ui.WirelessActions
 import io.github.gcbond.openhc.ui.pendingSettingsSnapshot
+import io.github.gcbond.openhc.wifi.AdbSwitchResult
 import io.github.gcbond.openhc.wireless.WirelessController
 import io.github.gcbond.openhc.wireless.WirelessPhase
 import io.github.gcbond.openhc.wireless.WirelessStartFlow
+import kotlin.system.exitProcess
 
 /**
  * 唯一的界面：首页、设置、全屏投屏页。连接本身在 [ConnectionController] 和前台服务里，界面关掉不影响。
@@ -90,6 +93,9 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var settings: AppSettings
     private var pendingStart: StartKind? = null
+
+    /** 已经在退出：返回键、按钮连点两次也只退一次。 */
+    private var exiting = false
 
     private val controller: ConnectionController get() = (application as HiCarApp).connection
     private val wireless: WirelessController get() = (application as HiCarApp).wireless
@@ -138,6 +144,15 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
+     * 从最近任务里划掉本应用（系统直接 finish）也按退出办：同样按原配置把车机热点重新打开。
+     * [exitApp] 自己会置 [exiting]，它触发的销毁不会再走一遍。
+     */
+    override fun onDestroy() {
+        if (isFinishing && !exiting) exitApp()
+        super.onDestroy()
+    }
+
+    /**
      * 界面没处理的方向盘、媒体键交给 [io.github.gcbond.openhc.input.MediaKeys]：有能发键的连接时转给手机并吃掉，
      * 系统就不再把它派给别的媒体应用；没有连接时照常交给系统。
      */
@@ -163,7 +178,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             HiCarTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = Palette.Background) {
-                    AppRoot(controller, settings, identity, actions, wireless, wirelessStart)
+                    AppRoot(controller, settings, identity, actions, wireless, wirelessStart, onExit = ::exitApp)
                 }
             }
         }
@@ -300,6 +315,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * 退出应用（首页按返回键）：停掉正在进行的连接，把车机热点按车机里存的配置重新打开，然后结束本进程。
+     *
+     * 重开热点只经车机本机的网络 ADB 调系统的 `startTethering`（见 [AppExit]）：用系统里存着的名称、密码、频段，
+     * 不读、不打印、也不改热点名称和密码。ADB 没开、没授权时只记日志，照样退出，不挡车主下车。
+     */
+    private fun exitApp() {
+        if (exiting) return
+        exiting = true
+        Log.i(TAG, "退出应用：停连接，按原配置重开车机热点，然后结束进程")
+        Toast.makeText(this, R.string.app_exit_restart_hotspot, Toast.LENGTH_SHORT).show()
+        // 先让连接收尾（拆直连组、断有线），再开热点：直连组和热点抢同一块 WiFi。
+        wireless.stop()
+        controller.stop()
+        Thread({
+            val result = AppExit.reopenCarHotspot(this)
+            Log.i(TAG, "退出应用：${AppExit.describe(result)}")
+            if (result != AdbSwitchResult.DONE && result != AdbSwitchResult.ALREADY_ON) {
+                Log.i(TAG, "退出应用：车机里存的热点配置没有改动")
+            }
+            runOnUiThread {
+                finishAndRemoveTask()
+                Process.killProcess(Process.myPid())
+                exitProcess(0)
+            }
+        }, "app-exit").start()
+    }
+
     private companion object {
         const val TAG = "HiCar-App"
     }
@@ -315,6 +358,7 @@ private fun AppRoot(
     actions: HomeActions,
     wireless: WirelessController,
     wirelessStart: WirelessStartFlow,
+    onExit: () -> Unit,
 ) {
     val state by controller.state.collectAsState()
     val decoder by controller.decoder.collectAsState()
@@ -378,6 +422,8 @@ private fun AppRoot(
     BackHandler(enabled = screen != Screen.HOME) {
         if (screen == Screen.SETTINGS) closeSettings() else screen = Screen.HOME
     }
+    // 首页按返回键就是退出：停连接、按原配置重开车机热点，然后结束进程（见 [MainActivity.exitApp]）。
+    BackHandler(enabled = screen == Screen.HOME) { onExit() }
 
     when (screen) {
         Screen.HOME -> HomeScreen(
@@ -406,6 +452,7 @@ private fun AppRoot(
                 }
             },
             onOpenSettings = openSettings,
+            onExit = onExit,
         )
         Screen.SETTINGS -> {
             val screenSpec = remember { io.github.gcbond.openhc.connection.DisplayArea.screenFor(context, settings.fullScreen) }

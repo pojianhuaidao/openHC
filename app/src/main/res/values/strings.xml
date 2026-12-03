@@ -18,6 +18,7 @@
     <string name="action_grant_vpn">去授权</string>
     <string name="action_reset_trust">清除配对记录并重试</string>
     <string name="action_save">保存</string>
+    <string name="action_exit">退出</string>
     <string name="action_clear">清除</string>
 
     <!-- 连接阶段 -->

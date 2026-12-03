@@ -13,7 +13,9 @@
     <string name="settings_wireless_mode_car">车机自带热点</string>
     <string name="settings_wireless_mode_direct_group">WiFi 直连组</string>
     <string name="settings_wireless_mode_direct_group_tag">试验</string>
-    <string name="settings_wireless_mode_direct_group_note">车机的 WiFi 要开着。连接时车机自己建一个直连组当组主，把这个组（组名、口令、组主地址、频率）发给手机，手机按直连组加入后再连车机的端口。建组期间车机原来的 WiFi 和车机自带热点会断开，连不上就换回「车机自带热点」。下次无线连接生效。</string>
+    <string name="settings_wireless_mode_direct_group_note">车机的 WiFi 要开着。连接时车机自己建一个直连组当组主，把这个组（组名、口令、组主地址、频率）发给手机，手机按直连组加入后再连车机的端口。建组期间车机原来的 WiFi 和车机热点会断开。\n\n本版只有这一条路：原来备选的「车机自带热点」连不上（手机只认直连组主），已经删掉。退出 HiCar 时结束进程，并按车机里存的热点配置重新打开车机热点（名称和密码都不改）。</string>
+    <string name="app_exit_restart_hotspot">正在退出：重新打开车机热点…</string>
+    <string name="app_exit_no_adb">退出时没能重新打开车机热点（%1$s），车机里存的热点配置没有改动。</string>
     <string name="settings_wireless_mode_car_note">名称和密码留空时自动从车机系统里读，一般不用填。热点要开着，或者打开下面的「自动打开车机热点」。</string>
     <string name="settings_car_hotspot_name">车机热点名（留空自动读取）</string>
     <string name="settings_car_hotspot_password">车机热点密码（留空自动读取）</string>
@@ -42,8 +44,8 @@
     <string name="wireless_hint_waiting_join_direct">等手机加入车机的 WiFi 直连组…（手机开着热点的话会被关掉）</string>
     <string name="wireless_end_step_hotspot">车机开热点失败（%1$s）。安卓 8～12 的车机要打开系统定位开关；车机设置里的个人热点开着时，先关掉它，或者在设置里把「无线方式」改成「车机自带热点」。不需要车机有流量。</string>
     <string name="wireless_end_step_join_hotspot">手机没能连上车机热点（%1$s）。可以重新开始再试一次。</string>
-    <string name="wireless_end_step_direct">车机建 WiFi 直连组失败（%1$s）。先确认车机 WiFi 开着；还不行就在设置里把「无线方式」改回「车机开热点」。</string>
-    <string name="wireless_end_step_join_direct">手机没能加入车机的 WiFi 直连组（%1$s）。可以重新开始再试一次；总是不行就在设置里把「无线方式」改回「车机开热点」。</string>
+    <string name="wireless_end_step_direct">车机建 WiFi 直连组失败（%1$s）。先确认车机 WiFi 开着、WiFi 直连（WiFi Direct）也开着，再重新开始。</string>
+    <string name="wireless_end_step_join_direct">手机没能加入车机的 WiFi 直连组（%1$s）。可以重新开始再试一次；总是不行就导出诊断日志反馈。</string>
 
     <!-- 退出后恢复车机 WiFi：应用打不开 WiFi 时的提示 -->
     <string name="wireless_restore_title">车机 WiFi 还关着</string>

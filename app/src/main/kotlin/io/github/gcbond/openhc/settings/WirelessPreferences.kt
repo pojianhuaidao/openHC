@@ -31,32 +31,26 @@ class WirelessPreferences(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_CONNECT_ON_BLUETOOTH, value) }
 
     /**
-     * 无线方式：`true` 走 WiFi 直连组（车机建组做组主，试验路），`false` 走车机自带热点（默认，原来的唯一一条路）。
+     * 无线方式：现在只有 WiFi 直连组一条路，读恒为 `true`。
      *
-     * 直连组把「手机加入哪个网络」这一段换成官方 HiCar 的直连组方式：车机建组，把组名、组主 MAC、口令、频率写进
-     * 「直连：」格式的连接串发给手机，手机按直连组加入后再连车机的 TCP 端口。热点名密码、蓝牙认证、端口监听、
-     * 连接串下发的时机都不变，只是换了一个网络。
+     * 直连组把「手机加入哪个网络」这一段换成官方 HiCar 的直连组方式：车机建组做组主，把组名、组主 MAC、口令、频率写进
+     * 「直连：」格式的连接串发给手机，手机按直连组加入后再连车机的 TCP 端口。蓝牙认证、端口监听、连接串下发的时机都不变。
      *
-     * 用新键 [KEY_DIRECT_GROUP]，不读旧版本存下的 [KEY_WIFI_DIRECT]：老用户身上残留的直连设置会让第一次连接直接走去直连组。
-     * 改完下次无线连接生效（和其他「下次生效」的设置一样，开始时读定）。
+     * 车机自带热点那条备选路已删：实车日志显示手机只认 P2P 组主（`AddPeerRoleGoAbility`、`LegacyConnectGroup`），
+     * 备选走不通，留在设置里只会让车主选错。写入口保留（设置页不再提供切换），写进去也是 `true`。
      */
     var directGroupMode: Boolean
-        get() = prefs.getBoolean(KEY_DIRECT_GROUP, false)
-        set(value) = prefs.edit { putBoolean(KEY_DIRECT_GROUP, value) }
+        get() = true
+        set(value) = prefs.edit { putBoolean(KEY_DIRECT_GROUP, true) }
 
     /** 走直连组时为 true。旧版本存下的 [KEY_WIFI_DIRECT] 不再读取。 */
-    val wifiDirect: Boolean get() = directGroupMode
+    val wifiDirect: Boolean get() = true
 
-    /** 走直连组时为 true：这时 [carHotspotSettings] 一律返回 null，连接改建直连组。 */
-    val usesWifiDirect: Boolean get() = directGroupMode
+    /** 走直连组时为 true：连接一律改建直连组。 */
+    val usesWifiDirect: Boolean get() = true
 
-    /**
-     * 无线方式是不是「车机自带热点」：默认 true；切到直连组时为 false。
-     *
-     * 为 true 时车主先在车机设置里打开车机自带的热点，HiCar 不开本地热点，用 [carHotspotSettings] 给出的热点名、密码和频段。
-     * 旧版本存下的 [KEY_CAR_HOTSPOT] 值不再读取（见 [carHotspotSettings]）。
-     */
-    val carHotspot: Boolean get() = !directGroupMode
+    /** 「车机自带热点」这条备选路已删，恒为 false。 */
+    val carHotspot: Boolean get() = false
 
     /** 车机自带热点的名称（车主填的，原样）。 */
     var carHotspotName: String
@@ -109,54 +103,12 @@ class WirelessPreferences(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_CAR_HOTSPOT_REBUILD, value) }
 
     /**
-     * 下一次无线连接用的车机自带热点；没选这种方式、又读不到车机热点时为 null。
+     * 下一次无线连接用的车机自带热点：备选路已删，恒返回 null，连接改建直连组。
      *
-     * 设置里填了名称和密码就用填的；没填就直接读车机系统里保存的热点配置（[CarHotspotAutoReader]，只读不改车机设置），
-     * 车主不用手填。第一次还没读到时后台读一次，这次连接按没填处理，再点一次开始就生效。
-     *
-     * 读到的结果**必须是真从车机系统里读的**（读取结果的 confident）：只读到刷机包内置出厂默认值时
-     * 按「没读到」处理，返回 null 让连接前的提示引导车主去设置页手填。拿猜的名和密码去连，手机连的是一张
-     * 不存在的网络，只会白等一轮。
-     *
-     * BSSID 和信道一起带上（车主在设置页手填的）：系统回报得到真值时连接时以系统的为准，报不出来才用手填的。
+     * 车主填过的热点名称、口令、频段、BSSID、信道都留在设置里不动（退出应用时重开车机热点用的是车机系统里那套配置，
+     * 与这里存的值无关），只是不再参与连接。
      */
-    fun carHotspotSettings(): CarHotspotSettings? {
-        if (!carHotspot) return null
-        val (manualBssid, manualChannel) = manualHotspotExtras()
-        manualCarHotspotSettings()?.let {
-            return CarHotspotSettings(it.networkName, it.passphrase, it.band, manualBssid, manualChannel)
-        }
-        val auto = CarHotspotAutoReader.cached()
-        if (auto == null || !auto.confident || auto.networkName.isEmpty()) {
-            CarHotspotAutoReader.warmUp(appContext)
-            return null
-        }
-        return CarHotspotSettings(
-            auto.networkName,
-            auto.passphrase,
-            auto.band ?: defaultHotspotBand(),
-            manualBssid,
-            manualChannel,
-            auto.channel,
-        )
-    }
-
-    /** 设置里手工填的车机热点；名称或密码没填都算没填（手填的按有密码的热点处理）。 */
-    private fun manualCarHotspotSettings(): CarHotspotSettings? {
-        val name = carHotspotName
-        val password = carHotspotPassword
-        if (name.isEmpty() || password.isEmpty()) return null
-        return CarHotspotSettings(name, password, defaultHotspotBand())
-    }
-
-    /**
-     * 设置页手填的热点 BSSID 和信道：格式合法才算填了（[LocalHotspotRules.manualBssid]、
-     * [LocalHotspotRules.manualChannel]）；填错的不进连接串，只当没填。
-     */
-    private fun manualHotspotExtras(): Pair<String?, Int> =
-        LocalHotspotRules.manualBssid(carHotspotBssid) to LocalHotspotRules.manualChannel(carHotspotChannel)
-
-    private fun defaultHotspotBand(): WifiBand = if (carHotspotFiveGhz) WifiBand.GHZ_5 else WifiBand.GHZ_2
+    fun carHotspotSettings(): CarHotspotSettings? = null
 
     /** 用无线连成功过（投屏开始过）的手机的蓝牙地址（大写），最近连成功的在最后。「自动连接手机」只拨这些手机。 */
     val knownPhoneList: List<String>
