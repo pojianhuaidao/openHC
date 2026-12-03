@@ -1,0 +1,3 @@
+C:\Users\Tech\AppData\Roaming\Tencent\Marvis\User\oAN1i2UKyn5hGGKP5rc_ykhowmRs\workspace\conv_1ea34984e74045a583351b16b8bd46e3\output\hicar-release-8a3d586.apk
+size=11714805
+sha256=926ff2e529ed6bfb356091f36e31539ac455c851d0a81d56ecda49d8a603830b

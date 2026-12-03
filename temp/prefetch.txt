@@ -1,0 +1,11 @@
+app\src\main\kotlin\io\github\gcbond\openhc\HiCarApp.kt:79: ShellHotspotHolder.source = ShellHotspotProbe(this) { wirelessPrefs.carHotspotShell }
+app\src\main\kotlin\io\github\gcbond\openhc\HiCarApp.kt:81: ShellHotspotHolder.source?.prefetch()
+app\src\main\kotlin\io\github\gcbond\openhc\wifi\ShellHotspotProbe.kt:25: * [allowAsk] 为真时（车主在设置页打开了自动读取）才会请求车机授权、在车机上弹「允许调试吗」；关掉就只用已经授权过的钥匙，
+app\src\main\kotlin\io\github\gcbond\openhc\wifi\ShellHotspotProbe.kt:28: internal class ShellHotspotProbe(
+app\src\main\kotlin\io\github\gcbond\openhc\wifi\ShellHotspotProbe.kt:30: private val allowAsk: () -> Boolean,
+app\src\main\kotlin\io\github\gcbond\openhc\wifi\ShellHotspotProbe.kt:54: override fun prefetch() {
+app\src\main\kotlin\io\github\gcbond\openhc\wifi\ShellHotspotProbe.kt:70: val output = shell.output(command, allowAsk()) ?: return cached()
+platform\src\main\kotlin\io\github\gcbond\openhc\platform\wifi\LocalHotspot.kt:339: ShellHotspotHolder.source?.prefetch()
+platform\src\main\kotlin\io\github\gcbond\openhc\platform\wifi\ShellHotspot.kt:52: fun prefetch() = Unit
+platform\src\main\kotlin\io\github\gcbond\openhc\platform\wifi\SoftApConfigReader.kt:125: val source = ShellHotspotHolder.source ?: return null
+platform\src\main\kotlin\io\github\gcbond\openhc\platform\wifi\SoftApConfigReader.kt:126: if (allowBlocking) source.prefetch()

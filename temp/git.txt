@@ -1,0 +1,16 @@
+$ git status --short
+ M docs/portable-build.md
+ M platform/src/main/kotlin/io/github/gcbond/openhc/platform/wifi/CarHotspot.kt
+ M platform/src/main/kotlin/io/github/gcbond/openhc/platform/wifi/LocalHotspotRules.kt
+?? temp/
+
+$ git diff --stat
+ docs/portable-build.md                             |  12 ++
+ .../gcbond/openhc/platform/wifi/CarHotspot.kt      | 135 +++++++++++++++------
+ .../openhc/platform/wifi/LocalHotspotRules.kt      |   3 +
+ 3 files changed, 110 insertions(+), 40 deletions(-)
+
+$ git log --oneline -3
+cc75dcd feat(wifi): 无线方式写死只走车机自带热点
+b8af8f0 ci: 滚动页只保留固定名资产，不再每次堆一份带 commit 名的 APK
+f951e16 build: secrets 随项目目录走保证跨机同签名，CI 每次构建自动发 Release

@@ -70,6 +70,13 @@ object SoftApConfigReader {
         val source: Source,
         /** 系统热点配置里的信道：0 = 由系统挑（或者没读到）。比频段字段可靠，用来换算报给手机的频率。 */
         val channel: Int = 0,
+        /**
+         * 系统热点配置里的加密方式编号（0 开放、1 WPA2、2 WPA2/WPA3 混合、3 只 WPA3、4/5 增强开放）；null = 读不到。
+         *
+         * 以前这条读到了也没往上带，诊断里只剩「频段 + 口令有没有」：万一车机热点只开了 WPA3，或者是开放热点，
+         * 按单一 WPA2 口令去连必然失败，而诊断看不出这件事，现场只能靠再连一次 ADB 猜。带上它就能一次对上。
+         */
+        val securityType: Int? = null,
     ) {
         /** 这份配置是不是真从车机系统里读到的（false = 猜的，不能拿去连手机）。 */
         val confident: Boolean get() = source.confident
@@ -139,12 +146,19 @@ object SoftApConfigReader {
             return null
         }
         log("本机 ADB：读到热点配置（$shell）")
+        // 加密方式要一路带到诊断里：热点只开 WPA3 时，按单一 WPA2 口令去连的手机永远关联不上，
+        // 而「名称读到了、口令也读到了」看上去一切正常，之前只能靠再连一次 ADB 查。
+        val security = shell.securityType
+        if (LocalHotspotRules.securityOf(security) == HotspotSecurity.WPA3_ONLY) {
+            log("本机 ADB：热点只开了 WPA3，手机按 WPA2 连会一直关联不上——把车机热点改成 WPA2/WPA3 混合或 WPA2")
+        }
         return Result(
             networkName = name,
             passphrase = shell.passphrase?.takeIf { plausiblePassphrase(it) }.orEmpty(),
             band = shell.band,
             channel = shell.channel,
             source = Source.ADB_SHELL,
+            securityType = security,
         )
     }
 

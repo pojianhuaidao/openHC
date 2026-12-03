@@ -1,0 +1,21 @@
+﻿    class MeasuredAp(val bssid: String, val frequencyMhz: Int, val level: Int)
+
+    /** 名称/口令的指纹：长度、首末字符、SHA-256 前 4 字节（8 位十六进制）。空串返回「空」。 */
+    fun nameFact(text: String): String {
+        if (text.isEmpty()) return "空"
+        return "长度 ${text.length}，首字「${text.first()}」，末字「${text.last()}」，指纹 ${digest(text)}"
+    }
+    fun measuredAp(context: Context, ssid: String, bssid: String): MeasuredAp? {
+        val (results, _) = readScans(context)
+        val list = results ?: return null
+        val same = list.filter { it.SSID == ssid }
+        val hit = same.firstOrNull { bssidOf(it) == bssid.lowercase() } ?: same.singleOrNull() ?: return null
+        val mac = bssidOf(hit)
+        if (mac.isEmpty()) return null
+        return MeasuredAp(mac, hit.frequency, hit.level)
+    }
+
+    // ------------------------------------------------------------ 网卡状态
+
+    private fun ifaceFact(iface: String): String {
+        val dir = File("/sys/class/net/$iface")

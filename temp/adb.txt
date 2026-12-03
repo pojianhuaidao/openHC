@@ -1,0 +1,21 @@
+==================== app\src\main\kotlin\io\github\gcbond\openhc\HiCarApp.kt
+78: // 只能靠本机网络 ADB 以 shell 身份去读。车机没授权过时，车主在设置页里开一次「允许调试」就会弹框。
+79: ShellHotspotHolder.source = ShellHotspotProbe(this) { wirelessPrefs.carHotspotShell }
+80: if (wirelessPrefs.carHotspotShell) {
+==================== app\src\main\kotlin\io\github\gcbond\openhc\settings\WirelessPreferences.kt
+86: * 关掉后只用已经授权过的钥匙，不弹「允许调试吗」。
+88: var carHotspotShell: Boolean
+==================== app\src\main\kotlin\io\github\gcbond\openhc\wifi\AdbShellAndroid.kt
+17: * 和 [LocalAdbRunner] 走同一套东西（同一把钥匙、同样的授权流程），区别是那里只认「头|结果|说明」，这里要读回
+18: * 小程序打印的整行内容（热点名称、密码、BSSID 都在里面）。[ask] 为真时车机不认这把钥匙会弹「允许调试吗」等车主点。
+20: internal class LocalAdbShell(private val context: Context, private val tag: String) {
+23: fun output(command: String, ask: Boolean): String? {
+27: Log.w(tag, "ADB 钥匙读不了：${e.javaClass.simpleName}")
+30: Log.w(tag, "ADB 钥匙读不了：${e.javaClass.simpleName}")
+36: Log.i(tag, "车机本机的网络 ADB 没开（127.0.0.1:$PORT 连不上）")
+41: // 请求授权：这条连接只用来让车机弹框，留到最后再关。
+46: Log.i(tag, "已请求车机授权，等车主点「允许」")
+92: Log.i(tag, "车机还没授权这个应用调试")
+96: Log.i(tag, "车机只接受无线调试（TLS），这条路走不通")
+102: Log.w(tag, "车机 ADB 跑命令出错：${e.javaClass.simpleName}")
+112: /** 请求授权时，发出公钥后在原连接上等这么久（车机已经认这把钥匙时直接就在这条连接上跑）。 */

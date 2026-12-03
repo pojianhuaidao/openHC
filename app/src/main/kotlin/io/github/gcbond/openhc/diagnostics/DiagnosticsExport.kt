@@ -13,6 +13,7 @@ import io.github.gcbond.openhc.connection.DeviceInfo
 import io.github.gcbond.openhc.connection.UsbAutoConnect
 import io.github.gcbond.openhc.identity.BuildStamp
 import io.github.gcbond.openhc.platform.wifi.HotspotProbe
+import io.github.gcbond.openhc.platform.wifi.LocalHotspotRules
 import io.github.gcbond.openhc.platform.wifi.SoftApConfigReader
 import io.github.gcbond.openhc.settings.AppSettings
 import io.github.gcbond.openhc.settings.WirelessPreferences
@@ -174,7 +175,11 @@ internal object DiagnosticsExport {
         }
         val trust = "从车机系统里读到的"
         val passphrase = if (reading.passphrase.isEmpty()) "口令空（按开放热点报）" else "口令指纹 ${HotspotProbe.digest(reading.passphrase)}"
-        return "${reading.source.label}，${reading.band?.label ?: "频段未知"}，名称${HotspotProbe.nameFact(reading.networkName)}，$passphrase，$trust"
+        // 加密方式：只开 WPA3 时手机按 WPA2 连永远关联不上，这一条能直接判死因，别只写「频段 + 有没有口令」。
+        val security = LocalHotspotRules.securityOf(reading.securityType)
+        val channel = if (reading.channel > 0) "配置第 ${reading.channel} 信道" else "配置信道没读到"
+        return "${reading.source.label}，${reading.band?.label ?: "频段未知"}，$channel，" +
+            "加密 ${security.label}，名称${HotspotProbe.nameFact(reading.networkName)}，$passphrase，$trust"
     }
 
     private fun yesNo(value: Boolean) = if (value) "是" else "否"

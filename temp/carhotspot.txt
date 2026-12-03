@@ -1,0 +1,349 @@
+1| package io.github.gcbond.openhc.platform.wifi
+2| 
+3| import android.content.Context
+4| import android.net.wifi.WifiManager
+5| import android.os.Handler
+6| import android.os.HandlerThread
+7| import android.os.SystemClock
+8| 
+9| /**
+10|  * 车机自带热点：名称、密码、频段（设置里填的，或从车机系统里读到的），以及车主在设置页手填的 BSSID、信道。
+11|  *
+12|  * [manualBssid]、[manualChannel] 只作保底：系统回报了真实的 BSSID / 频率就用系统的，系统报不出来才用这两个
+13|  * （2026-11 实测：车机热点的 BSSID 是本地管理地址，重开热点不变，但恢复出厂会重生成）。toString 不含名称和密码，
+14|  * BSSID 只说填没填。
+15|  */
+16| class CarHotspotSettings(
+17|     val networkName: String,
+18|     val passphrase: String,
+19|     val band: WifiBand,
+20|     val manualBssid: String? = null,
+21|     val manualChannel: Int = 0,
+22|     /** 系统热点配置里读到的信道（0 = 读不到或由系统挑）：推测报给手机的频率时用它换算，比频段字段准。 */
+23|     val autoChannel: Int = 0,
+24| ) {
+25|     override fun toString() =
+26|         "CarHotspotSettings(${band.label}，BSSID ${if (manualBssid != null) "手填" else "未填"}，" +
+27|             "信道 ${if (manualChannel > 0) manualChannel else "未填"}" +
+28|             "，系统信道 ${if (autoChannel > 0) autoChannel else "未读到"}，网络名与密码不显示)"
+29| }
+30| 
+31| /**
+32|  * 替车主打开、关掉车机自带热点（可选，应用层经车机本机的 ADB 实现）。在 [CarHotspot] 的工作线程上调用。
+33|  */
+34| interface CarHotspotSwitch {
+35|     /** 热点没开着就打开，等它开好（阻塞几秒）。开好了或本来就开着返回 null，否则返回没打开的原因（一句话，给车主看）。 */
+36|     fun open(): String?
+37| 
+38|     /** 关掉 [open] 打开的热点；不是这次打开的什么都不做。不阻塞。 */
+39|     fun close()
+40| }
+41| 
+42| /**
+43|  * 用车机自带的热点（车主在车机设置里打开；名称和密码没在 HiCar 里填时，直接从车机系统里读）给手机加入，不开本地热点。
+44|  * 用法同 [LocalHotspotHandle]。
+45|  *
+46|  * 普通应用开不了、也读不到系统的热点配置，所以：
+47|  * - 热点要车主自己先开着，或者给了 [switch]（设置里打开了「自动打开车机热点」）由它先打开。[start] 后在 [FIND_WAIT_MS]
+48|  *   内找开着的热点网卡（[LocalHotspotRules.pickInterface]，优先认打开前后新出现的地址），找不到就明说；
+49|  * - 名称、密码用 [CarHotspotSettings] 里的（设置里填的，或从车机系统读到的）；
+50|  * - BSSID 和频率**只下发系统真值**，推测值一律不写进连接串：BSSID 只用系统回报（[HotspotInfoWatcher]）、本机 ADB
+51|  *   （shell 身份）读到的网卡地址、设置页手填（[CarHotspotSettings.manualBssid]），或用系统扫描里唯一那个同名热点的 MAC；
+52|  *   频率只用系统回报、设置页手填的信道（[CarHotspotSettings.manualChannel]）、系统扫描实测，或系统热点配置里明确写出的信道。
+53|  *   （2026-12 实测：把 IPv6 反推出来的本地管理地址当 BSSID 下发，手机照着定向关联，一直转圈连不上。）
+54|  *   网卡找到后再给 [TRUTH_WAIT_MS] 等系统回报，等不到就报 [LocalHotspotEvents.onFailed]，不拿占位值硬发。
+55|  * - 车主自己开的热点 [stop] 不关；[switch] 打开的由它在 [stop] 时关掉。开着期间每 [WATCH_MS] 看一次网卡上的地址还在不在，
+56|  *   没了报 [LocalHotspotEvents.onLost]。
+57|  *
+58|  * 车机自带热点能开在 5 GHz（本地热点在不少车机上只能 2.4 GHz），开着时系统不扫描 WiFi，投屏不容易被打断。
+59|  * 线程：自己的工作线程；[LocalHotspotEvents] 在这条线程上回调。
+60|  */
+61| class CarHotspot(
+62|     context: Context,
+63|     private val settings: CarHotspotSettings,
+64|     private val events: LocalHotspotEvents,
+65|     private val switch: CarHotspotSwitch? = null,
+66|     private val log: (String) -> Unit,
+67| ) : LocalHotspotHandle {
+68|     private val app: Context = context.applicationContext ?: context
+69|     private val thread = HandlerThread("HiCar-CarHotspot").also { it.start() }
+70|     private val handler = Handler(thread.looper)
+71| 
+72|     // 以下只在工作线程上访问。
+73|     private var stopped = false
+74|     private var deadline = 0L
+75|     private var ready: LocalHotspot? = null
+76| 
+77|     /** 等系统回报真实 BSSID/频率的期限（[find] 第一次找到热点网卡时开始算）；0 表示还没开始算。 */
+78|     private var truthDeadline = 0L
+79| 
+80|     /** 为等系统真值重试了几次：只用来控制日志和扫描频次。 */
+81|     private var truthWaits = 0
+82| 
+83|     /** [watch] 调了几次：每 [WATCH_PROBE_EVERY] 次打一次热点复盘。 */
+84|     private var watchTicks = 0
+85| 
+86|     /** 系统回报热点真实 BSSID/频率的回调（车机自带热点由系统 Tethering 管，要 registerSoftApCallback）。 */
+87|     private val infoWatcher: HotspotInfoWatcher? = (app.getSystemService(Context.WIFI_SERVICE) as? WifiManager)
+88|         ?.let { manager -> HotspotInfoWatcher(manager, { command -> handler.post(command) }, { log("车机热点：$it") }) }
+89| 
+90|     /** 自动打开前的网卡快照：打开后新出现的地址最像热点。 */
+91|     private var before: Map<String, Set<String>> = emptyMap()
+92| 
+93|     /** 自动打开没成功的原因（车主也可能自己开着，所以先照样找）。 */
+94|     private var switchFailure: String? = null
+95|     private val find = Runnable { find() }
+96|     private val watch = Runnable { watch() }
+97| 
+98|     override fun start() {
+99|         handler.post {
+100|             log("用车机自带热点（$settings）：${if (switch != null) "没开着就自动打开，再" else ""}找开着的热点网卡")
+101|             switch?.let { open(it) }
+102|             if (stopped) return@post
+103|             deadline = now() + FIND_WAIT_MS
+104|             find()
+105|         }
+106|     }
+107| 
+108|     /** 停止并退出工作线程；自动打开的热点关掉。没找到热点、热点丢了时自己已经置了 [stopped]，这里照样要退线程。 */
+109|     override fun stop() {
+110|         handler.post {
+111|             stopped = true
+112|             handler.removeCallbacksAndMessages(null)
+113|             HotspotProbe.forgetPhoneMac()
+114|             switch?.close()
+115|             thread.quitSafely()
+116|         }
+117|     }
+118| 
+119|     private fun open(switch: CarHotspotSwitch) {
+120|         before = InterfaceAddresses.ipv4Snapshot()
+121|         switchFailure = switch.open()
+122|         switchFailure?.let { log("没能自动打开车机热点：$it；车主也可能自己开着，照样找") }
+123|     }
+124| 
+125|     private fun find() {
+126|         if (stopped || ready != null) return
+127|         val picked = LocalHotspotRules.pickInterface(before, InterfaceAddresses.ipv4Snapshot(), stationIpv4())
+128|         if (picked == null) {
+129|             if (now() < deadline) {
+130|                 handler.postDelayed(find, POLL_MS)
+131|                 return
+132|             }
+133|             stopped = true
+134|             val why = switchFailure?.let { "自动打开没成功（$it），" } ?: ""
+135|             events.onFailed("没找到车机自带热点：${why}请先在车机设置里打开热点，再连接（等了 ${FIND_WAIT_MS / 1000} 秒）")
+136|             return
+137|         }
+138|         val (iface, ip) = picked
+139|         // 热点网卡找到了，从这里开始算等系统回报真值的时限。
+140|         if (truthDeadline == 0L) truthDeadline = now() + TRUTH_WAIT_MS
+141|         // 先问系统要这个热点的真实 BSSID 和频率：车机热点是系统（Tethering）开的，SoftApCallback 挂上就会立刻
+142|         // 回一次当前热点信息。这是最可靠的真值来源——不是网卡硬件地址、也不是按频段挑的常用信道。
+143|         val reported = systemHotspotInfo()
+144|         val hardware = InterfaceAddresses.hardwareAddress(iface)
+145|         val hardwareText = MacText.of(hardware) ?: InterfaceAddresses.hardwareAddressText(iface)
+146|         val linkLocal = InterfaceAddresses.linkLocalMac(iface)
+147|         // 网卡硬件地址和 IPv6 反推只用来记日志、交叉核对，不写进连接串：热点运行时的 BSSID 常是系统随机生成的
+148|         // 本地管理地址（本地管理位为 1），与网卡静态 MAC 不同，拿它当 BSSID 下发，手机会照着去关联一个不存在的 AP。
+149|         InterfaceAddresses.crossCheck(hardwareText, linkLocal)?.let(log)
+150|         // BSSID 的真值顺序：本机 ADB（shell 身份）读到的网卡地址 > 系统回报 > 设置页手填。
+151|         // shell 身份也是「系统真值」：普通应用读网卡 MAC 一律给 02:00:00:00:00:00。三者都没有就是没有真值。
+152|         val manualBssid = settings.manualBssid
+153|         val shellBssid = ShellHotspotHolder.cached()?.bssid
+154|         var bssidPick: Pair<String, HotspotMacSource>? = when {
+155|             shellBssid != null -> shellBssid to HotspotMacSource.SHELL
+156|             reported.bssid != null -> reported.bssid to HotspotMacSource.REPORTED
+157|             manualBssid != null -> manualBssid to HotspotMacSource.MANUAL
+158|             else -> null
+159|         }
+160|         val manualFrequency = LocalHotspotRules.frequencyOfManualChannel(settings.manualChannel) ?: 0
+161|         // 频率的真值顺序：系统回报的真实频率 > 设置页手填的信道。
+162|         var frequencyPick: Pair<Int, HotspotFrequencySource>? = when {
+163|             reported.frequencyMhz > 0 -> reported.frequencyMhz to HotspotFrequencySource.REPORTED
+164|             manualFrequency > 0 -> manualFrequency to HotspotFrequencySource.MANUAL
+165|             else -> null
+166|         }
+167|         // 系统不回报时退一步看系统扫描里的同名热点：扫到的那条是实测，不是推测，BSSID 和频率都能用。
+168|         // 扫描本身要几百毫秒到几秒，不用每轮重试都扫：第一轮和之后每 [TRUTH_LOG_EVERY] 轮各扫一次。
+169|         var measured: HotspotProbe.MeasuredAp? = null
+170|         val needScan = bssidPick == null || frequencyPick == null
+171|         if (needScan && (truthWaits == 0 || truthWaits % TRUTH_LOG_EVERY == 0)) {
+172|             measured = try {
+173|                 HotspotProbe.measuredAp(app, settings.networkName, bssidPick?.first ?: "")
+174|             } catch (e: Throwable) {
+175|                 log("扫描同名热点没能做完（${e.message ?: e.javaClass.simpleName}）")
+176|                 null
+177|             }
+178|             if (measured != null) {
+179|                 if (bssidPick == null) bssidPick = measured.bssid to HotspotMacSource.REPORTED
+180|                 if (frequencyPick == null) frequencyPick = measured.frequencyMhz to HotspotFrequencySource.REPORTED
+181|             }
+182|         }
+183|         if (frequencyPick == null) {
+184|             // 系统热点配置里明确写出的信道（[HotspotFrequencySource.verified]）也算真值；按频段挑的常用信道是推测，不下发。
+185|             val (configured, configuredSource) = LocalHotspotRules.estimateFrequency(HotspotBandHint(settings.band, settings.autoChannel))
+186|             if (configuredSource.verified && configured > 0) frequencyPick = configured to configuredSource
+187|         }
+188|         val bssidTruth = bssidPick
+189|         val frequencyTruth = frequencyPick
+190|         if (bssidTruth == null || frequencyTruth == null) {
+191|             // 一个真值都没有：不下发推测值。错的 BSSID 会让手机定向关联到不存在的 AP，一直转圈（2026-12 实车）。
+192|             val missing = listOfNotNull(
+193|                 if (bssidTruth == null) "BSSID" else null,
+194|                 if (frequencyTruth == null) "频率" else null,
+195|             ).joinToString("和")
+196|             val why = reported.missingReason ?: "原因不明"
+197|             if (now() < truthDeadline) {
+198|                 if (truthWaits == 0 || truthWaits % TRUTH_LOG_EVERY == 0) {
+199|                     log("热点网卡找到了，但系统还没回报热点$missing（$why）：不下发推测值，继续等（最多 ${TRUTH_WAIT_MS / 1000} 秒）")
+200|                 }
+201|                 truthWaits++
+202|                 handler.postDelayed(find, POLL_MS)
+203|                 return
+204|             }
+205|             stopped = true
+206|             events.onFailed(
+207|                 "拿不到车机热点的真实$missing（$why）：连接串不发推测值，发了手机也认不出这个热点。" +
+208|                     "请在设置页手填热点 BSSID 和信道，或重开车机热点后再连",
+209|             )
+210|             return
+211|         }
+212|         val bssid = bssidTruth.first
+213|         val macSource = bssidTruth.second
+214|         val frequency = frequencyTruth.first
+215|         val frequencySource = frequencyTruth.second
+216|         log(
+217|             "热点网卡 $iface（$ip）：硬件地址 ${MacText.mask(hardwareText ?: "读不到")}，" +
+218|                 "由 IPv6 链路本地地址反推 ${MacText.mask(linkLocal ?: "推不出")}（这两个只记日志，不当 BSSID 下发）；" +
+219|                 "BSSID 用 ${macSource.label}",
+220|         )
+221|         if (reported.bssid != null) {
+222|             log("系统回报热点 BSSID ${MacText.mask(reported.bssid)}" + if (hardwareText != null && !reported.bssid.equals(hardwareText, ignoreCase = true)) "，与网卡硬件地址不同：连接串里用系统回报的这个" else "，与网卡硬件地址一致")
+223|         } else if (macSource == HotspotMacSource.REPORTED && measured != null) {
+224|             log("系统回报里没有 BSSID（${reported.missingReason ?: "原因不明"}）：用系统扫描到的同名热点 MAC ${MacText.mask(measured.bssid)} 下发")
+225|         } else {
+226|             log("系统没给热点 BSSID（${reported.missingReason ?: "原因不明"}）：连接串用 ${macSource.label}" + if (macSource == HotspotMacSource.MANUAL) "，设置页手填的值生效" else "")
+227|         }
+228|         if (reported.frequencyMhz > 0) {
+229|             log("系统回报热点频率 ${reported.frequencyMhz} MHz（信道 ${channelOf(reported.frequencyMhz)}）")
+230|         } else if (frequencySource == HotspotFrequencySource.MANUAL) {
+231|             log("系统没给热点频率：按设置页手填的信道 ${settings.manualChannel} 报 $frequency MHz")
+232|         } else if (measured != null && measured.frequencyMhz == frequency) {
+233|             log("系统没给热点频率：用系统扫描到的同名热点频率 $frequency MHz（信道 ${channelOf(frequency)}）")
+234|         } else {
+235|             log("系统没给热点频率：用${frequencySource.label} $frequency MHz（信道 ${channelOf(frequency)}）")
+236|         }
+237|         val hotspot = LocalHotspot(
+238|             ip, settings.networkName, bssid, settings.passphrase, frequency, iface, macSource, frequencySource, HotspotSecurity.OK,
+239|         )
+240|         ready = hotspot
+241|         log("车机自带热点就绪：$hotspot；频率：${frequencySource.label}")
+242|         probe(hotspot)
+243|         events.onReady(hotspot)
+244|         handler.postDelayed(watch, WATCH_MS)
+245|     }
+246| 
+247|     private fun watch() {
+248|         val current = ready ?: return
+249|         if (stopped) return
+250|         val addresses = InterfaceAddresses.ipv4Snapshot()[current.interfaceName].orEmpty()
+251|         if (current.localIp !in addresses) {
+252|             stopped = true
+253|             events.onLost("车机自带热点关了（网卡 ${current.interfaceName} 上没有地址了）")
+254|             return
+255|         }
+256|         // 等手机加入、连端口这段时间里复查一次：手机有没有出现在热点上，日志进诊断包。
+257|         // 手机加入的头半分钟每 2 秒看一次（要看它到底有没有出现、第几秒出现），之后每 10 秒一次，别刷满日志。
+258|         watchTicks++
+259|         if (watchTicks <= FAST_PROBE_TICKS || watchTicks % WATCH_PROBE_EVERY == 0) {
+260|             val line = try {
+261|                 HotspotProbe.joinFact(current.interfaceName)
+262|             } catch (e: Throwable) {
+263|                 "热点复盘没能做完（${e.message ?: e.javaClass.simpleName}）"
+264|             }
+265|             log(line)
+266|         }
+267|         handler.postDelayed(watch, WATCH_MS)
+268|     }
+269| 
+270|     /** 就绪时做一次只读自检：每一行都进 logcat，随诊断包导出。 */
+271|     private fun probe(hotspot: LocalHotspot) {
+272|         val lines = try {
+273|             HotspotProbe.report(
+274|                 app,
+275|                 hotspot.interfaceName,
+276|                 hotspot.networkName,
+277|                 hotspot.bssid,
+278|                 hotspot.frequencyMhz,
+279|                 hotspot.bssidSource,
+280|                 hotspot.frequencySource,
+281|             )
+282|         } catch (e: Throwable) {
+283|             listOf("热点自检没能做完（${e.message ?: e.javaClass.simpleName}）")
+284|         }
+285|         lines.forEach(log)
+286|     }
+287| 
+288|     /** 车机作为终端连着别的 WiFi 时的 IPv4：选热点网卡时排除它。 */
+289|     @Suppress("DEPRECATION")
+290|     private fun stationIpv4(): String? = try {
+291|         val ip = (app.getSystemService(Context.WIFI_SERVICE) as? WifiManager)?.connectionInfo?.ipAddress ?: 0
+292|         if (ip == 0) null else "${ip and 0xFF}.${ip ushr 8 and 0xFF}.${ip ushr 16 and 0xFF}.${ip ushr 24 and 0xFF}"
+293|     } catch (e: RuntimeException) {
+294|         null
+295|     }
+296| 
+297|     private fun now() = SystemClock.elapsedRealtime()
+298| 
+299|     /**
+300|      * 向系统要车机热点的真实信息（BSSID、频率）。挂上回调后系统会立刻把当前热点信息送一遍，
+301|      * 所以这里最多等 [SYSTEM_INFO_WAIT_MS]。系统不给就返回只有原因的结果，调用方据此在日志里如实标出哪个字段没有系统真值。
+302|      */
+303|     private fun systemHotspotInfo(): ReportedHotspotInfo {
+304|         val watcher = infoWatcher ?: return ReportedHotspotInfo(null, 0, "拿不到 WifiManager")
+305|         watcher.reset()
+306|         watcher.register()
+307|         if (!watcher.registered) return ReportedHotspotInfo(null, 0, "系统不给挂热点信息回调（见上一行回调日志）")
+308|         watcher.awaitInfo(SYSTEM_INFO_WAIT_MS)
+309|         val bssid = watcher.bssid?.let { MacText.normalize(it) }
+310|         val frequency = watcher.frequencyMhz
+311|         if (bssid == null && frequency <= 0) {
+312|             return ReportedHotspotInfo(null, 0, "回调挂上了，但 ${SYSTEM_INFO_WAIT_MS} 毫秒内系统没回报")
+313|         }
+314|         return ReportedHotspotInfo(bssid, frequency, null)
+315|     }
+316| 
+317|     /** 频率换算信道号（2.4G 与 5G 两段）；算不出来给 0。 */
+318|     private fun channelOf(frequencyMhz: Int): Int = when {
+319|         frequencyMhz == 2484 -> 14
+320|         frequencyMhz in 2412..2472 -> (frequencyMhz - 2407) / 5
+321|         frequencyMhz in 5000..5900 -> (frequencyMhz - 5000) / 5
+322|         else -> 0
+323|     }
+324| 
+325|     /** 系统回报的热点真实信息；[missingReason] 是拿不到时给日志看的原因。 */
+326|     private class ReportedHotspotInfo(val bssid: String?, val frequencyMhz: Int, val missingReason: String?)
+327| 
+328|     private companion object {
+329|         /** 车主刚打开热点时网卡可能还没地址，最多等这么久。 */
+330|         const val FIND_WAIT_MS = 5_000L
+331|         const val POLL_MS = 500L
+332|         const val WATCH_MS = 2_000L
+333| 
+334|         /** 等系统回报热点真实 BSSID/频率的时间（挂上回调后系统会立刻送一次，正常几十毫秒就到）。 */
+335|         const val SYSTEM_INFO_WAIT_MS = 1_500L
+336| 
+337|         /** 热点网卡找到后最多再等这么久，等系统回报真实 BSSID/频率：等不到就报错，不下发推测值。 */
+338|         const val TRUTH_WAIT_MS = 3_000L
+339| 
+340|         /** 等真值时每重试这么多次打一行日志，别把日志刷满。 */
+341|         private const val TRUTH_LOG_EVERY = 4
+342| 
+343|         /** 每复查这么多次（[WATCH_MS] × N）打一次热点复盘，别把日志刷满。 */
+344|         private const val WATCH_PROBE_EVERY = 5
+345| 
+346|         /** 刚就绪的头半分钟（[WATCH_MS] × N ≈ 30 秒）每次都打复盘：要看手机第几秒出现、还是根本没出现。 */
+347|         private const val FAST_PROBE_TICKS = 15
+348|     }
+349| }
