@@ -138,7 +138,11 @@ internal object DiagnosticsExport {
             "这一份安装包" to BuildStamp.of(app),
             "系统读得到车机蓝牙地址" to yesNo(DeviceInfo.systemBluetoothAddress() != null),
             "只用数据线连接" to yesNo(wireless.wiredOnly),
-            "无线方式" to "车机自带热点（车机没开就自动打开；本版不做本地热点与直连组）",
+            "无线方式" to if (wireless.usesWifiDirect) {
+                "WiFi 直连组（车机建组做组主，试验路；车机 WiFi 关着就建不了组）"
+            } else {
+                "车机自带热点（车机没开就自动打开）"
+            },
             "车机热点配置" to hotspotFact(app),
             "网络现场快照" to snapshot,
             "自建热点（备选路线）" to HotspotProbe.planBFact(app),

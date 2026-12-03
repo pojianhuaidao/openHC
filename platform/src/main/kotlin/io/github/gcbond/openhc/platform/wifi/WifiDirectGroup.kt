@@ -159,7 +159,12 @@ class WifiDirectGroupOwner(
             handler.postDelayed({ waitWifiOn() }, POLL_MS)
             return
         }
-        if (!on) return fail("车机 WiFi 关着，建不了直连组（等了 ${WIFI_ON_WAIT_MS / 1000} 秒也没开）")
+        if (!on) {
+            return fail(
+                "车机 WiFi 关着，建不了直连组（等了 ${WIFI_ON_WAIT_MS / 1000} 秒也没开）。" +
+                    "先在车机设置里打开 WiFi 再连，或者把「无线方式」改回「车机自带热点」",
+            )
+        }
         val station = stationFrequency()
         plan = if (legacy) DirectGroupRules.pinnedPlan(station, fiveGhzSupported()) else DirectGroupRules.plan(station)
         log(

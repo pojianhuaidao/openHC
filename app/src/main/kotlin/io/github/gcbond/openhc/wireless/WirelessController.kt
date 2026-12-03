@@ -362,6 +362,8 @@ class WirelessController(
      * 正在进行的连接不改（开始时就把网络方式定下了），下次连接生效。
      */
     fun onWirelessModeChanged() = post {
+        // 方式一变就记一条：诊断日志里能看出是谁在什么时候把热点改成了直连组。
+        Log.i(TAG, "设置里切换无线方式：${if (wirelessPrefs.usesWifiDirect) "WiFi 直连组" else "车机自带热点"}")
         syncHotspotStandby()
         refreshIdleStatus(if (wirelessPrefs.usesWifiDirect) "切到 WiFi 直连组" else "切到车机自带热点")
     }
@@ -570,7 +572,9 @@ class WirelessController(
             return blocked(kind, WirelessNotice.StartFailed(CAR_HOTSPOT_MISSING), AutoHold.START_FAILED)
         }
         cancelAutoRetry()
-        val directGroup = carHotspot == null && wirelessPrefs.usesWifiDirect
+        // 无线方式只认设置里的选择：选「车机自带热点」时任何时候都不进直连组，
+        // 热点配置读不到就在上面按 CAR_HOTSPOT_MISSING 提示车主手填，不偷偷换成直连组。
+        val directGroup = wirelessPrefs.usesWifiDirect && !wirelessPrefs.carHotspot && carHotspot == null
         // 和其他「下次连接生效」的设置一样，开始时读定。
         val carHotspotAutoOpen = carHotspot != null && CarHotspotAutoPreferences(app).enabled
         // 「连接前重开一次热点」是另一个设置项，和自动打开互不影响：热点是车主自己开着的时候也能重开。
@@ -593,6 +597,13 @@ class WirelessController(
                 (dial?.let { "，同时车机拨手机（${MacText.mask(it.address)}）" } ?: ""),
         )
         Log.i(TAG, "第 ${current.id} 次无线连接的清晰度：${clarity.key}，声明码率 ${VideoClarity.describe(config.display.bitrate)}")
+        // 无线方式写进日志：诊断时不用再猜是热点还是直连组（设置值与本次实际走的网络一起记）。
+        Log.i(
+            TAG,
+            "第 ${current.id} 次无线连接的无线方式：${if (directGroup) "WiFi 直连组" else "车机自带热点"}" +
+                "（设置 directGroupMode=${wirelessPrefs.usesWifiDirect}，" +
+                "车机热点配置=${if (carHotspot == null) "没读到" else "读到"}）",
+        )
         setAutoHold(null)
         apply(WirelessSignal.AttemptStarted(current.id, addressMismatch, autoReconnect = kind == Kind.AUTO, direct = directGroup))
         current.runner.start()
@@ -1380,7 +1391,7 @@ class WirelessController(
         const val CAR_HOTSPOT_MISSING =
             "无线方式选了「车机自带热点」，但没读到车机热点名和密码：正在从车机系统里读，过一秒再点一次开始；" +
                 "还读不到就去设置页手填——在车机「设置 → 网络/WiFi → 热点」里看当前的热点名称和密码，" +
-                "连过原厂 HiCar 之后名和密码每次都会变，别填旧的"
+                "连过原厂 HiCar 之后名和密码每次都会变，别填旧的（这条路不会自己改成 WiFi 直连组）"
 
         /** 同一台手机两次车机主动回连之间至少隔这么久。 */
         const val RECONNECT_COOLDOWN_MS = 60_000L
