@@ -1,5 +1,0 @@
-gh=None
-
-env_tokens=MARVIS_GALILEO_TOKEN,TIKTOKEN_CACHE_DIR
-
-hosts.yml exists=False

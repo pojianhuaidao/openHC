@@ -44,3 +44,6 @@ captures/
 # 随项目文件夹一起复制的签名与连接参数：不进仓库，但复制整个目录到别的电脑时带走，
 # 保证任何一台电脑（本机 gradlew 或 CI）出的包签名一致。详见 docs/portable-build.md
 /secrets/
+
+# 本地排障临时文件（不进仓库）
+temp/
