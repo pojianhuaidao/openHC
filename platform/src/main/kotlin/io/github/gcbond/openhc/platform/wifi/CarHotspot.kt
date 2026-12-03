@@ -57,6 +57,8 @@ interface CarHotspotRebuild {
  * 普通应用开不了、也读不到系统的热点配置，所以：
  * - 热点要车主自己先开着，或者给了 [switch]（设置里打开了「自动打开车机热点」）由它先打开。[start] 后在 [FIND_WAIT_MS]
  *   内找开着的热点网卡（[LocalHotspotRules.pickInterface]，优先认打开前后新出现的地址），找不到就明说；
+ * - 给了 [rebuild]（设置里打开了「连接前重开一次车机热点」，与 [switch] 互不影响）就在找网卡之前让系统把热点按原配置重开
+ *   一次：关一次再开一次，名称、口令、加密都不改。重开失败只记日志，照样按现在开着的热点往下找，不中断这次连接；
  * - 名称、密码用 [CarHotspotSettings] 里的（设置里填的，或从车机系统读到的）；
  * - BSSID 和频率**只下发系统真值**，推测值一律不写进连接串：BSSID 只用系统回报（[HotspotInfoWatcher]）、本机 ADB
  *   （shell 身份）读到的网卡地址、设置页手填（[CarHotspotSettings.manualBssid]），或用系统扫描里唯一那个同名热点的 MAC；
@@ -116,7 +118,7 @@ class CarHotspot(
 
     override fun start() {
         handler.post {
-            log("用车机自带热点（$settings）：${if (switch != null) "没开着就自动打开，再" else ""}找开着的热点网卡")
+            log("用车机自带热点（$settings）：${if (switch != null) "没开着就自动打开，再" else ""}${if (rebuild != null) "连接前按原配置重开一次，再" else ""}找开着的热点网卡")
             switch?.let { open(it) }
             if (stopped) return@post
             // 认证已经过了、连接串还没发：这时重开一次热点，代价最小，也保证下发的就是此刻真正广播的。

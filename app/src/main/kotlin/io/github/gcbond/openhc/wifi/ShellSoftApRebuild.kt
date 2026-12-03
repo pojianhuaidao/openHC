@@ -10,8 +10,11 @@ import io.github.gcbond.openhc.platform.wifi.CarHotspotRebuild
  * 只在「手机认证已过、连接串还没下发」这一步调用：这一刻热点上没有真正的数据流，重开不会打断已经建立的连接，
  * 代价也最小。重开只做「关一次、按同一份配置再开一次」，不改名称、不改口令、不动别的配置。
  *
- * [allowAsk] 为真时（设置里打开了让 HiCar 自动操作车机热点）才请求车机授权、弹「允许调试吗」；关掉就只用已经
+ * [allowAsk] 为真时（设置里「允许经车机本机 ADB 读热点」开着）才请求车机授权、弹「允许调试吗」；关掉就只用已经
  * 授权过的钥匙，授权没了直接返回原因，不悄悄失败。
+ *
+ * 要不要重开由「连接前重开一次车机热点」单独决定（见 [io.github.gcbond.openhc.settings.WirelessPreferences.carHotspotRebuild]），
+ * 和「自动打开车机热点」无关：热点是车主自己开着的，也能重开。
  */
 internal class ShellSoftApRebuild(
     context: Context,

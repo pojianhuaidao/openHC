@@ -127,7 +127,7 @@ internal fun ConnectOnBluetoothSetting(state: WirelessSettingsState) {
 
 /**
  * 无线方式固定为「车机自带热点」：本定制版只留这一条路，车机开热点与 5 GHz 直连都已裁掉，
- * 界面上不再给切换入口，只把这条路自己的设置（热点名、密码、BSSID、信道、自动打开、扫描暂停）摆出来。
+ * 界面上不再给切换入口，只把这条路自己的设置（热点名、密码、BSSID、信道、自动打开、连接前重开、扫描暂停）摆出来。
  */
 @Composable
 internal fun WirelessModeSetting(state: WirelessSettingsState) {
@@ -147,6 +147,7 @@ internal fun WirelessModeSetting(state: WirelessSettingsState) {
                 DetailNote(stringResource(R.string.settings_wireless_mode_car_note))
                 CarHotspotFields(state)
                 CarHotspotAutoSetting()
+                CarHotspotRebuildSetting()
                 ScanPauseSetting()
             }
         },

@@ -90,6 +90,17 @@ class WirelessPreferences(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_CAR_HOTSPOT_SHELL, value) }
 
     /**
+     * 连接前让车机自带热点按原配置重开一次（默认关）：手机认证过了、连接串还没发时，经车机本机 ADB 把热点关一次再按同一份
+     * 配置开一次，不改名称、不改口令、不改加密方式，只为保证下发的名称和口令就是系统此刻真正广播的。
+     *
+     * 和「自动打开车机热点」（[io.github.gcbond.openhc.wifi.CarHotspotAuto]）是两件事：那个管「热点没开着时替车主打开」，
+     * 这个管「热点已经开着时重开一次」，各自独立开关。重开失败只记日志，照样按现在开着的热点连。
+     */
+    var carHotspotRebuild: Boolean
+        get() = prefs.getBoolean(KEY_CAR_HOTSPOT_REBUILD, false)
+        set(value) = prefs.edit { putBoolean(KEY_CAR_HOTSPOT_REBUILD, value) }
+
+    /**
      * 下一次无线连接用的车机自带热点；没选这种方式、又读不到车机热点时为 null。
      *
      * 设置里填了名称和密码就用填的；没填就直接读车机系统里保存的热点配置（[CarHotspotAutoReader]，只读不改车机设置），
@@ -204,6 +215,7 @@ class WirelessPreferences(context: Context) {
         private const val KEY_CAR_HOTSPOT_BSSID = "car_hotspot_bssid"
         private const val KEY_CAR_HOTSPOT_CHANNEL = "car_hotspot_channel"
         private const val KEY_CAR_HOTSPOT_SHELL = "car_hotspot_shell"
+        private const val KEY_CAR_HOTSPOT_REBUILD = "car_hotspot_rebuild"
         private const val KEY_CONNECT_ON_BLUETOOTH = "connect_on_bluetooth"
         private const val KEY_AUTO_RECONNECT = "auto_reconnect"
         private const val KEY_KNOWN_PHONES = "known_phones"

@@ -563,9 +563,11 @@ class WirelessController(
         val directGroup = carHotspot == null && wirelessPrefs.usesWifiDirect
         // 和其他「下次连接生效」的设置一样，开始时读定。
         val carHotspotAutoOpen = carHotspot != null && CarHotspotAutoPreferences(app).enabled
+        // 「连接前重开一次热点」是另一个设置项，和自动打开互不影响：热点是车主自己开着的时候也能重开。
+        val carHotspotRebuild = carHotspot != null && wirelessPrefs.carHotspotRebuild
         val current = Attempt(
             ++attemptCounter, kind, config, adapter, identity.host, beacon, bluetoothTrigger, reconnect, resumeWiredAfter, directGroup,
-            carHotspot, carHotspotAutoOpen, dial,
+            carHotspot, carHotspotAutoOpen, carHotspotRebuild, dial,
         )
         attempt = current
         // 点「开始」顺带拨的也记进拨号规则：自动拨号不再叠着拨这台手机。
@@ -576,7 +578,7 @@ class WirelessController(
             "第 ${current.id} 次无线连接（${when (kind) { Kind.AUTO -> "等已配对的手机回连"; Kind.RECONNECT -> "车机主动回连"; Kind.MANUAL -> "用户开始" }}）：" +
                 "蓝牙地址来源 ${bluetooth.source}，deviceId ${config.deviceId.take(4)}…，" +
                 "画布 ${display.width}x${display.height}@${display.fps} dpi ${display.dpi}（界面大小 ${settings.uiScalePercent}%），系统 ${Build.VERSION.SDK_INT}，$wifi，" +
-                "已配对手机 ${trustStore.peerCount} 台，声音 ${audio ?: "关"}，手机加入的网络 ${when { carHotspot != null -> "车机自带热点（$carHotspot${if (carHotspotAutoOpen) "，自动打开" else ""}）"; directGroup -> "WiFi 直连组"; else -> "本地热点" }}，" +
+                "已配对手机 ${trustStore.peerCount} 台，声音 ${audio ?: "关"}，手机加入的网络 ${when { carHotspot != null -> "车机自带热点（$carHotspot${if (carHotspotAutoOpen) "，自动打开" else ""}${if (carHotspotRebuild) "，连接前重开一次" else ""}）"; directGroup -> "WiFi 直连组"; else -> "本地热点" }}，" +
                 "广播 ${beacon?.let { "开（重新发布 ${it.republishMillis / 1000} 秒，GATT ${if (it.gatt) "开" else "关"}${if (it.declareRandomAddress) "，声明随机地址" else ""}）" } ?: "不发"}" +
                 (dial?.let { "，同时车机拨手机（${MacText.mask(it.address)}）" } ?: ""),
         )
@@ -600,8 +602,9 @@ class WirelessController(
      * 第 [id] 次连接用的「按原配置重开热点」：手机认证过了、连接串还没发时，让系统把现在的热点停掉再开一次，
      * 保证下发的名称与口令就是系统此刻真正广播的（2026-12 实车：手机拿到连接串后 20 秒关蓝牙，一直没连上）。
      *
-     * 重开要经 shell 通道，[ShellSoftApRebuild] 会按「自动读取车机热点」这个开关决定能不能请求授权；
-     * 调用点已经按同一开关判过「要不要动车机热点」，所以这里只管把通道搭起来。
+     * 重开要经 shell 通道，[ShellSoftApRebuild] 会按「允许经车机本机 ADB 读热点」（[WirelessPreferences.carHotspotShell]）决定
+     * 能不能请求授权；要不要重开由「连接前重开一次车机热点」（[WirelessPreferences.carHotspotRebuild]）单独决定，与
+     * 「自动打开车机热点」无关。这里只管把通道搭起来。
      */
     private fun hotspotRebuild(): CarHotspotRebuild = ShellSoftApRebuild(app) { wirelessPrefs.carHotspotShell }
 
@@ -952,6 +955,8 @@ class WirelessController(
         val carHotspot: CarHotspotSettings? = null,
         /** 车机自带热点没开着时经车机本机 ADB 自动打开、结束时关掉（设置里「自动打开车机热点」）。 */
         val carHotspotAutoOpen: Boolean = false,
+        /** 连接前让车机自带热点按原配置重开一次（设置里「连接前重开一次车机热点」，与 [carHotspotAutoOpen] 独立）。 */
+        val carHotspotRebuild: Boolean = false,
         /** 扫码等待时同时由车机去拨的手机（[Kind.MANUAL] 点「开始」时），其他为 null。 */
         val dial: ReconnectTarget? = null,
     ) {
@@ -996,7 +1001,7 @@ class WirelessController(
                     CarHotspot(
                         app, car, events,
                         if (carHotspotAutoOpen) hotspotSwitch(id) else null,
-                        if (carHotspotAutoOpen) hotspotRebuild() else null,
+                        if (carHotspotRebuild) hotspotRebuild() else null,
                     ) {
                         Log.i(TAG, "[$id] 车机热点：$it")
                     }
