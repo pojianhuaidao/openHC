@@ -1,5 +1,6 @@
 package io.github.gcbond.openhc.ui
 
+import android.content.res.Configuration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -8,14 +9,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import io.github.gcbond.openhc.settings.AppSettings
 
 // 界面的配色、字号和几个公共尺寸。深色、浅色两套配色，页面顶上正中的太阳 / 月亮切换（见 [ThemeToggle]），默认深色。
 
@@ -137,12 +142,28 @@ internal object UiType {
 }
 
 /**
+ * 车机现在是黑夜模式吗（白天 / 黑夜由系统的 uiMode 决定，车机会跟着环境光和日落自动切）。主题「自动」用它。
+ */
+internal fun systemNightMode(context: android.content.Context): Boolean =
+    (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+        android.content.res.Configuration.UI_MODE_NIGHT_YES
+
+/**
  * 全应用的主题：按 [Palette.dark] 用深色或浅色。还在用的 Material 组件（输入框、弹框）从这里取色：
  * 主色是开关蓝，「错误」用提醒用的琥珀色，和自己画的控件一致。
  */
 @Composable
 internal fun HiCarTheme(content: @Composable () -> Unit) {
-    val colors = if (Palette.dark) {
+    // 主题「自动」：车机白天 / 黑夜切换（uiMode 变了）时重新按系统取色；浅色、深色照设置走。
+    // 每次组合都按设置重算一次，用 [Palette.dark] 兜住，值没变就不写（不会触发重复组合）。
+    val context = LocalContext.current
+    val settings = remember(context) { AppSettings(context) }
+    // 读 uiMode：车机切昼夜时组合会重跑（AndroidComposeView 会把新的配置推给这里）。
+    val uiMode = LocalConfiguration.current.uiMode
+    val night = (uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    val dark = settings.darkTheme(night)
+    if (Palette.dark != dark) Palette.dark = dark
+    val colors = if (dark) {
         darkColorScheme(
             primary = Palette.On,
             onPrimary = Palette.OnAccent,

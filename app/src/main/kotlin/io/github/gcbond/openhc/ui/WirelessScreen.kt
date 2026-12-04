@@ -52,6 +52,7 @@ internal class WirelessActions(
 /**
  * 等扫码：[wide] 时二维码和连接码在左（按卡片剩下的高度取大小）、说明在右，否则二维码在上（按宽度、剩下的高度取大小）、
  * 说明在下；底下「停止」。[fillHeight] 为假时（整页滚动）不占满高度。
+ * [cable] 为 true（插着数据线、正在走有线）时，二维码和配对码的位置换成大字提示「请用数据线连接手机」。
  */
 @Composable
 internal fun ColumnScope.WirelessScanContent(
@@ -60,6 +61,7 @@ internal fun ColumnScope.WirelessScanContent(
     actions: WirelessActions,
     fillHeight: Boolean,
     wide: Boolean,
+    cable: Boolean = false,
 ) {
     val compact = LocalCompact.current
     if (wide && fillHeight) {
@@ -74,8 +76,12 @@ internal fun ColumnScope.WirelessScanContent(
                     .fillMaxHeight(),
                 contentAlignment = Alignment.Center,
             ) {
-                val pin = state.pinCode
-                QrAndPin(qr, pin, QrPinLayout.plan(maxWidth.value, maxHeight.value, pin?.length ?: 0, compact))
+                if (cable) {
+                    CablePluggedPrompt()
+                } else {
+                    val pin = state.pinCode
+                    QrAndPin(qr, pin, QrPinLayout.plan(maxWidth.value, maxHeight.value, pin?.length ?: 0, compact))
+                }
             }
             Spacer(Modifier.width(if (compact) 16.dp else 28.dp))
             Column(
@@ -106,9 +112,13 @@ internal fun ColumnScope.WirelessScanContent(
                 .padding(top = 8.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val pin = state.pinCode
-            val height = if (constraints.hasBoundedHeight) maxHeight.value else Float.POSITIVE_INFINITY
-            QrAndPin(qr, pin, QrPinLayout.plan(maxWidth.value, height, pin?.length ?: 0, compact))
+            if (cable) {
+                CablePluggedPrompt()
+            } else {
+                val pin = state.pinCode
+                val height = if (constraints.hasBoundedHeight) maxHeight.value else Float.POSITIVE_INFINITY
+                QrAndPin(qr, pin, QrPinLayout.plan(maxWidth.value, height, pin?.length ?: 0, compact))
+            }
         }
         CompositionLocalProvider(LocalCenteredText provides true) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -117,6 +127,20 @@ internal fun ColumnScope.WirelessScanContent(
                 StopButton(state, actions)
             }
         }
+    }
+}
+
+/** 插着数据线：二维码 / 配对码的位置改成一句大字，告诉车主现在走的是有线，手机不用扫码。 */
+@Composable
+private fun CablePluggedPrompt() {
+    val compact = LocalCompact.current
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            stringResource(R.string.home_plugged_prompt),
+            style = UiType.cardTitle(compact).copy(fontSize = UiType.cardTitle(compact).fontSize * 1.15f),
+            color = Palette.Accent,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

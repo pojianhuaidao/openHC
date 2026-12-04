@@ -29,6 +29,9 @@ internal object Glyphs {
         )
     }
     val Moon by lazy { stroke("moon", "M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z") }
+
+    /** 「自动」：圆圈一半白一半黑，跟着车机白天 / 黑夜走。 */
+    val Auto by lazy { stroke("auto", "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 3v18") }
     val Wifi by lazy {
         stroke("wifi", "M2 8.8a15 15 0 0 1 20 0 M5 12.4a10.5 10.5 0 0 1 14 0 M8.5 15.9a5.5 5.5 0 0 1 7 0 M12 19.5h0.01")
     }

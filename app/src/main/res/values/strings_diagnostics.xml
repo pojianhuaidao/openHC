@@ -8,4 +8,23 @@
     <string name="settings_diag_exporting">正在导出…</string>
     <string name="settings_diag_saved">已保存：%1$s。报告问题时把这个文件附上（可以用车机的文件管理拷到 U 盘再上传）。</string>
     <string name="settings_diag_failed">没导出来：%1$s</string>
+
+    <!-- 设置 → 诊断 → 方控调试（方向盘按键抓取） -->
+    <string name="key_debug_entry">方控调试</string>
+    <string name="key_debug_entry_summary">一边按方向盘一边看：记下每个按键的 KeyEvent、syu（宏普达）平台应用发的按键广播，以及按下那一刻车机的前台包名，都带时间戳。记完导出成文件，晚上接电脑用 adb pull 取走。</string>
+    <string name="key_debug_entry_open">进去看</string>
+    <string name="key_debug_title">方控调试</string>
+    <string name="key_debug_hint">开着记录，去按方向盘上的键，记录会一条条冒出来。方向盘的键如果被车机系统自己吃掉了，本页可能收不到——那种情况看下面的广播和电脑端脚本抓的日志。</string>
+    <string name="key_debug_start">开始记录</string>
+    <string name="key_debug_stop">停止记录</string>
+    <string name="key_debug_clear">清空</string>
+    <string name="key_debug_export">导出到文件</string>
+    <string name="key_debug_empty">还没有记录。先点「开始记录」，再去按方向盘。</string>
+    <string name="key_debug_status">已记录 %1$d 条 · 订阅 %2$d 个广播动作</string>
+    <string name="key_debug_foreground">当前前台：%1$s</string>
+    <string name="key_debug_foreground_unknown">当前前台：未知（缺「使用情况访问权限」）</string>
+    <string name="key_debug_grant">允许读取前台应用</string>
+    <string name="key_debug_exported">已导出：%1$s</string>
+    <string name="key_debug_export_failed">没导出来：%1$s</string>
+    <string name="key_debug_pull_hint">电脑上取：adb pull %1$s</string>
 </resources>

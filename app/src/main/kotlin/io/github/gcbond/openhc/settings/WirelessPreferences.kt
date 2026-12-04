@@ -15,12 +15,20 @@ class WirelessPreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
     /**
-     * 只用数据线连接（默认关）：开着时完全不做无线——不发 BLE 广播、不等手机回连、不理会手机蓝牙连上，
-     * 「开始无线连接」也开始不了。只影响无线，有线照常。
+     * 只用数据线连接：**已写死为关**（「连接方式」设置项已移除，见 [wiredOff]）。旧版存下的开关值不再读取，
+     * 写进来也不生效，所以无线始终可走。留着这个属性只为兼容原有判定（[wiredOff] 是它反过来的一面）。
      */
     var wiredOnly: Boolean
-        get() = prefs.getBoolean(KEY_WIRED_ONLY, false)
-        set(value) = prefs.edit { putBoolean(KEY_WIRED_ONLY, value) }
+        get() = false
+        set(@Suppress("UNUSED_PARAMETER") value) = Unit
+
+    /**
+     * 关闭有线（默认关，即有线照常检测）：开着时整个应用不再检测、不再开始有线——插线不移交、不判断是否真插线、
+     * 不要求 VPN，只用无线（[wiredOnly] 是反过来的旧开关，设置在界面上已移除）。
+     */
+    var wiredOff: Boolean
+        get() = prefs.getBoolean(KEY_WIRED_OFF, false)
+        set(value) = prefs.edit { putBoolean(KEY_WIRED_OFF, value) }
 
     /**
      * 自动连接手机（默认开；存储的键沿用旧名「蓝牙连上自动连接」）：手机和车机的经典蓝牙一连上（打电话、听歌用的那种连接），
@@ -167,6 +175,7 @@ class WirelessPreferences(context: Context) {
 
         private const val FILE = "hicar-wireless"
         private const val KEY_WIRED_ONLY = "wired_only"
+        private const val KEY_WIRED_OFF = "wired_off"
         private const val KEY_WIFI_DIRECT = "wifi_direct"
 
         /** 无线方式：车机自带热点（默认）还是 WiFi 直连组（[directGroupMode]）。 */

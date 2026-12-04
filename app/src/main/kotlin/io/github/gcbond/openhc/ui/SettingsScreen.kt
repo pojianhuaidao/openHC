@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -63,6 +64,7 @@ internal fun SettingsScreen(
     screen: ScreenSpec,
     systemBluetoothAddress: String?,
     onBack: () -> Unit,
+    onOpenKeyDebug: () -> Unit = {},
 ) {
     val wireless = rememberWirelessSettingsState()
     BoxWithConstraints(
@@ -75,7 +77,7 @@ internal fun SettingsScreen(
         val side = if (maxWidth >= Dimens.WIDE_PAGE_MIN) Dimens.PageSide else Dimens.PageSideNarrow
         val rail = maxWidth - side * 2 >= RAIL_MIN
         val content: @Composable ColumnScope.(SettingsCategory) -> Unit = { category ->
-            CategoryContent(category, settings, screen, systemBluetoothAddress, wireless)
+            CategoryContent(category, settings, screen, systemBluetoothAddress, wireless, onOpenKeyDebug)
         }
         CompositionLocalProvider(LocalCompact provides compact) {
             Column(
@@ -144,7 +146,6 @@ internal fun SettingsScreen(
 /** 设置的分类：左边目录的一项，对应一个分组。 */
 private enum class SettingsCategory(val label: Int) {
     PICTURE(R.string.settings_group_picture),
-    CONNECTION(R.string.settings_group_connection),
     STARTUP(R.string.settings_boot_title),
     AUDIO(R.string.settings_audio),
     KEYS(R.string.settings_media_keys),
@@ -154,7 +155,6 @@ private enum class SettingsCategory(val label: Int) {
 
 private fun SettingsCategory.glyph(): ImageVector = when (this) {
     SettingsCategory.PICTURE -> Glyphs.Monitor
-    SettingsCategory.CONNECTION -> Glyphs.Wifi
     SettingsCategory.STARTUP -> Glyphs.Power
     SettingsCategory.AUDIO -> Glyphs.Speaker
     SettingsCategory.KEYS -> Glyphs.Wheel
@@ -170,24 +170,21 @@ private fun CategoryContent(
     screen: ScreenSpec,
     systemBluetoothAddress: String?,
     wireless: WirelessSettingsState,
+    onOpenKeyDebug: () -> Unit,
 ) {
     when (category) {
         SettingsCategory.PICTURE -> PictureSettingsSection(settings, screen)
-        SettingsCategory.CONNECTION -> SettingsGroup(stringResource(R.string.settings_group_connection)) {
-            WiredOnlySetting(wireless)
-            WirelessModeSetting(wireless)
-            BluetoothAddressSection(settings, systemBluetoothAddress)
-            LePairingSetting()
-            UsbAutoConnectSettingsSection()
-            RestoreWifiSetting()
-        }
         SettingsCategory.STARTUP ->
             BootStartSettingsSection(autoConnect = wireless.connectOnBluetooth && !wireless.wiredOnly) {
                 ConnectOnBluetoothSetting(wireless)
             }
         SettingsCategory.AUDIO -> AudioSettingsSection()
         SettingsCategory.KEYS -> MediaKeySettingsSection()
-        SettingsCategory.DIAGNOSTICS -> DiagnosticsSettingsSection()
+        SettingsCategory.DIAGNOSTICS -> {
+            DiagnosticsSettingsSection()
+            Spacer(Modifier.height(12.dp))
+            KeyDebugEntry(onOpen = onOpenKeyDebug)
+        }
         SettingsCategory.ABOUT -> AboutSettingsSection()
     }
 }

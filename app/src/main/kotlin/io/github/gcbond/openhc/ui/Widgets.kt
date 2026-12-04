@@ -133,14 +133,20 @@ internal fun TopBarButton(text: String, onClick: () -> Unit, modifier: Modifier 
 
 /**
  * 顶栏：左边 [start]，右边 [end]，正中是深浅色切换。宽度不够把切换摆正中时（竖屏、小屏），切换挪到右边那组的前面。
+ * [themeToggle] 为 false 时这里不摆切换（首页把它和设置、退出一起放进右边那组）。
  */
 @Composable
-internal fun TopBar(start: @Composable RowScope.() -> Unit, end: @Composable RowScope.() -> Unit, modifier: Modifier = Modifier) {
+internal fun TopBar(
+    start: @Composable RowScope.() -> Unit,
+    end: @Composable RowScope.() -> Unit,
+    modifier: Modifier = Modifier,
+    themeToggle: Boolean = true,
+) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         if (maxWidth >= TOP_BAR_CENTERED_MIN) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically, content = start)
-                ThemeToggle()
+                if (themeToggle) ThemeToggle()
                 Row(
                     Modifier.align(Alignment.CenterEnd),
                     verticalAlignment = Alignment.CenterVertically,
@@ -151,7 +157,7 @@ internal fun TopBar(start: @Composable RowScope.() -> Unit, end: @Composable Row
         } else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, content = start)
-                ThemeToggle(Modifier.padding(horizontal = 8.dp))
+                if (themeToggle) ThemeToggle(Modifier.padding(horizontal = 8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), content = end)
             }
         }

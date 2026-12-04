@@ -44,17 +44,33 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_FULL_SCREEN, true)
         set(value) = prefs.edit { putBoolean(KEY_FULL_SCREEN, value) }
 
-    /** 界面用深色（默认）还是浅色：页面顶上的太阳 / 月亮切换。 */
-    var darkTheme: Boolean
-        get() = prefs.getBoolean(KEY_DARK_THEME, true)
-        set(value) = prefs.edit { putBoolean(KEY_DARK_THEME, value) }
+    /**
+     * 界面主题：自动跟随车机的白天 / 黑夜（[THEME_AUTO]）、一直浅色（[THEME_LIGHT]）、一直深色（[THEME_DARK]）。
+     * 旧版本只存了深浅色（[KEY_DARK_THEME]），没存过主题模式时按它迁移，迁移后默认深色。
+     */
+    var themeMode: Int
+        get() = if (prefs.contains(KEY_THEME_MODE)) {
+            prefs.getInt(KEY_THEME_MODE, THEME_DARK).coerceIn(THEME_AUTO, THEME_DARK)
+        } else if (prefs.getBoolean(KEY_DARK_THEME, true)) {
+            THEME_DARK
+        } else {
+            THEME_LIGHT
+        }
+        set(value) = prefs.edit { putInt(KEY_THEME_MODE, value.coerceIn(THEME_AUTO, THEME_DARK)) }
+
+    /** 按 [themeMode] 算出该用深色还是浅色；[nightMode] 是车机现在是白天还是黑夜（自动模式用它）。 */
+    fun darkTheme(nightMode: Boolean): Boolean = when (themeMode) {
+        THEME_LIGHT -> false
+        THEME_DARK -> true
+        else -> nightMode
+    }
 
     /** 安卓 13 起的通知权限问过一次了（拒绝了也不再追问）。 */
     var notificationPermissionAsked: Boolean
         get() = prefs.getBoolean(KEY_NOTIFICATION_ASKED, false)
         set(value) = prefs.edit { putBoolean(KEY_NOTIFICATION_ASKED, value) }
 
-    private companion object {
+    internal companion object {
         const val FILE = "hicar-settings"
         const val KEY_FPS = "fps"
         const val KEY_UI_SCALE = "ui_scale_percent"
@@ -63,5 +79,15 @@ class AppSettings(context: Context) {
         const val KEY_NOTIFICATION_ASKED = "notification_permission_asked"
         const val KEY_FULL_SCREEN = "full_screen"
         const val KEY_DARK_THEME = "dark_theme"
+        const val KEY_THEME_MODE = "theme_mode"
+
+        /** 主题：自动跟随车机白天 / 黑夜。 */
+        const val THEME_AUTO = 0
+
+        /** 主题：一直浅色。 */
+        const val THEME_LIGHT = 1
+
+        /** 主题：一直深色。 */
+        const val THEME_DARK = 2
     }
 }

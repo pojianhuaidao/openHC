@@ -37,6 +37,8 @@ import io.github.gcbond.openhc.connection.ConnectionController
 import io.github.gcbond.openhc.connection.DeviceInfo
 import io.github.gcbond.openhc.connection.Notice
 import io.github.gcbond.openhc.connection.Phase
+import io.github.gcbond.openhc.connection.UsbAutoConnect
+import io.github.gcbond.openhc.keysdebug.KeyDebugMonitor
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.platform.net.VpnConsent
 import io.github.gcbond.openhc.platform.usb.PhoneUsbMode
@@ -45,17 +47,20 @@ import io.github.gcbond.openhc.settings.AppSettings
 import io.github.gcbond.openhc.settings.AudioPreferences
 import io.github.gcbond.openhc.settings.PendingSetting
 import io.github.gcbond.openhc.settings.ReconnectReminder
+import io.github.gcbond.openhc.settings.WirelessPreferences
 import io.github.gcbond.openhc.startup.BootStart
 import io.github.gcbond.openhc.startup.BootStartPolicy
 import io.github.gcbond.openhc.ui.HomeActions
 import io.github.gcbond.openhc.ui.HomeScreen
 import io.github.gcbond.openhc.ui.HiCarTheme
+import io.github.gcbond.openhc.ui.KeyDebugScreen
 import io.github.gcbond.openhc.ui.Palette
 import io.github.gcbond.openhc.ui.ProjectionScreen
 import io.github.gcbond.openhc.ui.ReconnectReminderDialog
 import io.github.gcbond.openhc.ui.SettingsScreen
 import io.github.gcbond.openhc.ui.WirelessActions
 import io.github.gcbond.openhc.ui.pendingSettingsSnapshot
+import io.github.gcbond.openhc.ui.systemNightMode
 import io.github.gcbond.openhc.wifi.AdbSwitchResult
 import io.github.gcbond.openhc.wireless.WirelessController
 import io.github.gcbond.openhc.wireless.WirelessPhase
@@ -92,6 +97,13 @@ class MainActivity : ComponentActivity() {
     private enum class StartKind { START, USB_ATTACHED, BOOT, PLUGGED }
 
     private lateinit var settings: AppSettings
+
+    /** 无线偏好（「关闭有线」等）。界面启动、回到前台、插线广播几处都要看它，建一次复用。 */
+    private val wirelessPrefs by lazy { WirelessPreferences(this) }
+
+    /** 启动默认进扫码：自动开始无线扫码只做一次，用户点了停止不再自动重开。 */
+    private var defaultScanStarted = false
+
     private var pendingStart: StartKind? = null
 
     /** 已经在退出：返回键、按钮连点两次也只退一次。 */
@@ -153,6 +165,15 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
+     * 方控调试：按键在派发之前先抄一份给 [KeyDebugMonitor]（只在调试页开着记录时才真的记），
+     * 不影响原来谁吃谁不吃。
+     */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        KeyDebugMonitor.onKey(event)
+        return super.dispatchKeyEvent(event)
+    }
+
+    /**
      * 界面没处理的方向盘、媒体键交给 [io.github.gcbond.openhc.input.MediaKeys]：有能发键的连接时转给手机并吃掉，
      * 系统就不再把它派给别的媒体应用；没有连接时照常交给系统。
      */
@@ -165,7 +186,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = AppSettings(this)
-        Palette.dark = settings.darkTheme
+        // 主题「自动」按车机当前的白天 / 黑夜取色。
+        Palette.dark = settings.darkTheme(systemNightMode(this))
+        // 「插线时不再弹窗」写死打开：插线就连、不再弹框（连接方式设置项已移除，见 UsbAutoConnect）。
+        forceUsbAutoConnect()
         val identity = IdentityLoader.load(this)
         val actions = HomeActions(
             onStart = { requestStart(StartKind.START) },
@@ -188,9 +212,38 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         ContextCompat.registerReceiver(this, usbAttached, IntentFilter(UsbManager.ACTION_USB_DEVICE_ATTACHED), ContextCompat.RECEIVER_NOT_EXPORTED)
-        // 回到前台时手机插着：当作刚插上。还没同意过 VPN 授权时不自动弹授权框（拒绝后回到前台会一直弹），等用户点首页的按钮。
-        controller.startIfPlugged { if (VpnConsent.isGranted(this)) requestStart(StartKind.PLUGGED) }
+        if (wirelessPrefs.wiredOff) {
+            // 「关闭有线」：不检测插线、不自动开有线，只用无线。
+            Log.i(TAG, "关闭有线：不检测插线")
+        } else {
+            // 回到前台时手机插着：当作刚插上。还没同意过 VPN 授权时不自动弹授权框（拒绝后回到前台会一直弹），等用户点首页的按钮。
+            controller.startIfPlugged { if (VpnConsent.isGranted(this)) requestStart(StartKind.PLUGGED) }
+        }
         wireless.onAppForeground()
+        startDefaultScan()
+    }
+
+    /**
+     * 启动默认直接进扫码连接界面：没插线（或关了有线）时自动开始无线扫码，界面一开就是二维码和配对码。
+     * 手机插着时交给有线，不重复开无线。只做一次，用户点了停止不再自动重开。
+     */
+    private fun startDefaultScan() {
+        if (defaultScanStarted) return
+        defaultScanStarted = true
+        if (controller.state.value.phase != Phase.IDLE || wireless.state.value.phase != WirelessPhase.IDLE) return
+        if (!wirelessPrefs.wiredOff && controller.phonePlugged()) {
+            Log.i(TAG, "启动：手机插着，走有线通道，不自动扫码")
+            return
+        }
+        Log.i(TAG, "启动：自动开始无线扫码")
+        wirelessStart.start()
+    }
+
+    /** 「插线时不再弹窗」强制定为开（连接方式设置项已移除，内部功能写死）。已经开着就不重复写组件状态。 */
+    private fun forceUsbAutoConnect() {
+        if (UsbAutoConnect.isEnabled(this)) return
+        Log.i(TAG, "连接方式写死：强制打开「插线时不再弹窗」")
+        UsbAutoConnect.setEnabled(this, true)
     }
 
     override fun onStop() {
@@ -204,6 +257,8 @@ class MainActivity : ComponentActivity() {
      */
     private val usbAttached = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            // 「关闭有线」：插线完全不理会，只用无线。
+            if (wirelessPrefs.wiredOff) return
             @Suppress("DEPRECATION")
             val device = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE) ?: return
             if (UsbDescriber.phoneMode(device) == PhoneUsbMode.NOT_A_PHONE) return
@@ -226,7 +281,9 @@ class MainActivity : ComponentActivity() {
 
     private fun handleLaunch(intent: Intent?) {
         if (BootStart.isBootLaunch(intent)) {
-            if (BootStart.waitForCable(this)) {
+            if (wirelessPrefs.wiredOff) {
+                Log.i(TAG, "开机自动打开：关闭有线，不等插线，直接进无线扫码")
+            } else if (BootStart.waitForCable(this)) {
                 Log.i(TAG, "开机自动打开：开始等插线")
                 requestStart(StartKind.BOOT)
             } else {
@@ -241,6 +298,11 @@ class MainActivity : ComponentActivity() {
 
     private fun handleUsbAttach(intent: Intent?) {
         if (intent?.action != UsbManager.ACTION_USB_DEVICE_ATTACHED) return
+        // 「关闭有线」：插线拉起也只走无线。
+        if (wirelessPrefs.wiredOff) {
+            Log.i(TAG, "关闭有线：忽略插线拉起")
+            return
+        }
         // 任务最初是插线拉起的话，从「最近任务」重开时系统会把那次的 Intent 再给一遍，那不是插线。
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         // 被「设备接入」拉起，说明用户在系统框里同意过用本应用打开手机：之后有线会话先等系统自动授权。
@@ -348,7 +410,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { HOME, SETTINGS, PROJECTION }
+private enum class Screen { HOME, SETTINGS, DEBUG, PROJECTION }
 
 @Composable
 private fun AppRoot(
@@ -374,6 +436,9 @@ private fun AppRoot(
     var autoShownAttempt by remember { mutableIntStateOf(0) }
     var autoShownWireless by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
+    // 首页右侧的「关闭有线」：值存在无线偏好里，关闭后不再检测有线、只用无线。
+    val homePrefs = remember(context) { WirelessPreferences(context) }
+    var wiredOff by remember { mutableStateOf(homePrefs.wiredOff) }
     // 进设置页时「下次连接才生效」各项的值；回首页时对比，正在进行的连接用不上的改动弹框提醒。
     var settingsOnEntry by remember { mutableStateOf<Map<PendingSetting, String>?>(null) }
     var reconnectReminder by remember { mutableStateOf<List<PendingSetting>>(emptyList()) }
@@ -418,9 +483,13 @@ private fun AppRoot(
         wireless.onSettingsClosed()
         screen = Screen.HOME
     }
-    // 返回键：设置页、投屏页都回首页；投屏时连接保持，可以再回到投屏画面。
+    // 返回键：设置页、方控调试页、投屏页都回上一级；投屏时连接保持，可以再回到投屏画面。
     BackHandler(enabled = screen != Screen.HOME) {
-        if (screen == Screen.SETTINGS) closeSettings() else screen = Screen.HOME
+        when (screen) {
+            Screen.SETTINGS -> closeSettings()
+            Screen.DEBUG -> screen = Screen.SETTINGS
+            else -> screen = Screen.HOME
+        }
     }
     // 首页按返回键就是退出：停连接、按原配置重开车机热点，然后结束进程（见 [MainActivity.exitApp]）。
     BackHandler(enabled = screen == Screen.HOME) { onExit() }
@@ -453,12 +522,30 @@ private fun AppRoot(
             },
             onOpenSettings = openSettings,
             onExit = onExit,
+            wiredOff = wiredOff,
+            onWiredOffChange = { off ->
+                homePrefs.wiredOff = off
+                wiredOff = off
+                if (off) {
+                    // 关闭有线：有线会话停掉，立刻回到无线扫码（没在扫码就开一次）。
+                    Log.i("HiCar-App", "关闭有线：停有线，只用无线")
+                    controller.stop()
+                    if (wireless.state.value.phase == WirelessPhase.IDLE) wirelessStart.start()
+                } else {
+                    // 重新打开有线：手机正插着、手机也没连着无线时，和用户点「连接」一样开始连。
+                    Log.i("HiCar-App", "重新检测有线")
+                    if (controller.state.value.phase == Phase.IDLE && !wireless.phoneOnWireless && actions.phonePlugged()) {
+                        actions.onStart()
+                    }
+                }
+            },
         )
         Screen.SETTINGS -> {
             val screenSpec = remember { io.github.gcbond.openhc.connection.DisplayArea.screenFor(context, settings.fullScreen) }
             val systemBluetooth = remember { DeviceInfo.localBluetoothAddress(context) }
-            SettingsScreen(settings, screenSpec, systemBluetooth, onBack = closeSettings)
+            SettingsScreen(settings, screenSpec, systemBluetooth, onBack = closeSettings, onOpenKeyDebug = { screen = Screen.DEBUG })
         }
+        Screen.DEBUG -> KeyDebugScreen(onBack = { screen = Screen.SETTINGS })
         Screen.PROJECTION -> if (projectionWireless) {
             ProjectionScreen(wState.projection, wDecoder, wTouchResets, onInput = wireless::sendInput)
         } else {

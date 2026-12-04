@@ -25,16 +25,26 @@ import androidx.compose.ui.unit.dp
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.settings.AppSettings
 
-/** 页面顶上正中的深浅色切换：太阳是浅色，月亮是深色。点了马上换、记进设置。 */
+/**
+ * 主题切换：自动跟随车机的白天 / 黑夜、一直浅色、一直深色。点了马上换、记进设置。
+ * 首页顶栏右侧用它（设置页仍在顶栏正中）。
+ */
 @Composable
 internal fun ThemeToggle(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val settings = remember(context) { AppSettings(context) }
     val compact = LocalCompact.current
-    val pick = { dark: Boolean ->
-        Palette.dark = dark
-        settings.darkTheme = dark
+    val mode = settings.themeMode
+    val pick = { next: Int ->
+        settings.themeMode = next
+        // 自动：按车机此刻的白天 / 黑夜先定下来；之后系统切昼夜时由 MainActivity 跟着改。
+        Palette.dark = when (next) {
+            AppSettings.THEME_LIGHT -> false
+            AppSettings.THEME_DARK -> true
+            else -> systemNightMode(context)
+        }
     }
+    val night = Palette.dark
     Row(
         modifier
             .clip(RoundedCornerShape(percent = 50))
@@ -44,8 +54,19 @@ internal fun ThemeToggle(modifier: Modifier = Modifier) {
             .selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        ThemeChoice(Glyphs.Sun, stringResource(R.string.theme_light), !Palette.dark, Palette.Sun, compact) { pick(false) }
-        ThemeChoice(Glyphs.Moon, stringResource(R.string.theme_dark), Palette.dark, Palette.Moon, compact) { pick(true) }
+        ThemeChoice(
+            Glyphs.Auto,
+            stringResource(R.string.theme_auto),
+            mode == AppSettings.THEME_AUTO,
+            if (night) Palette.Moon else Palette.Sun,
+            compact,
+        ) { pick(AppSettings.THEME_AUTO) }
+        ThemeChoice(Glyphs.Sun, stringResource(R.string.theme_light), mode == AppSettings.THEME_LIGHT, Palette.Sun, compact) {
+            pick(AppSettings.THEME_LIGHT)
+        }
+        ThemeChoice(Glyphs.Moon, stringResource(R.string.theme_dark), mode == AppSettings.THEME_DARK, Palette.Moon, compact) {
+            pick(AppSettings.THEME_DARK)
+        }
     }
 }
 

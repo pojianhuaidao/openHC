@@ -1,7 +1,9 @@
 package io.github.gcbond.openhc.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -16,12 +18,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -33,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.gcbond.openhc.BuildConfig
@@ -63,12 +70,12 @@ internal class HomeActions(
 private val WIDE_CARD_MIN = 640.dp
 
 /**
- * 首页：顶栏左边应用名、正中深浅色切换、右边「设置」；下面一张「连接手机」卡片，页脚是当前模式和版本。
- * 缺身份参数、或车机 WiFi 要车主自己打开时，卡片上面一条提示。
+ * 首页（扫码连接界面）：右边一组是「关闭有线」开关、主题切换、「设置」、「退出」，下面是「连接手机」卡片、页脚。
+ * 缺身份参数、或车机 WiFi 要车主自己打开时，卡片上面一条提示，并在醒目的位置用大字提醒「请打开车机WiFi」。
  *
- * 卡片不分有线、无线：空闲时写两种连法（点「开始连接」扫码、插数据线），按钮是「开始连接」（走无线扫码）；
- * 插线由 MainActivity 直接开始有线（插线优先）。开着「只用数据线连接」时不扫码、没有按钮，插上就连。
- * 有线在进行时卡片显示有线的状态，无线在进行时显示无线的（等扫码时是二维码）。窄屏整页滚动。
+ * 打开应用默认就直接等扫码（MainActivity 进来先开一次无线）。插着数据线时走有线：卡片显示有线状态，
+ * 无线那块二维码 / 配对码的位置改成「请用数据线连接手机」。开着右边「关闭有线」时整套有线都不再检测，只用无线。
+ * 窄屏整页滚动。
  */
 @Composable
 internal fun HomeScreen(
@@ -80,13 +87,18 @@ internal fun HomeScreen(
     onShowProjection: () -> Unit,
     onOpenSettings: () -> Unit,
     onExit: () -> Unit,
+    wiredOff: Boolean,
+    onWiredOffChange: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val prefs = remember(context) { WirelessPreferences(context) }
     val identityLoaded = identity is IdentityLoader.Result.Loaded
     // 设置是在设置页里改的，回到首页时首页重新组合，这里每次读到的都是新值。
-    val wiredOnly = prefs.wiredOnly
     val wiredState = wired.withoutIdentityNotice()
+    // 插着线（或有线正在连）：无线的二维码 / 配对码位置换成「请用数据线连接手机」。
+    // 「关闭有线」时插线不归本应用管，照旧显示二维码走无线。
+    val plugged = remember(wired.phase, wireless.phase) { actions.phonePlugged() }
+    val cable = wired.phase != Phase.IDLE || (plugged && !wiredOff)
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -106,18 +118,25 @@ internal fun HomeScreen(
                     .then(if (fill) Modifier else Modifier.verticalScroll(rememberScrollState()))
                     .padding(horizontal = side),
             ) {
-                HomeTopBar(onOpenSettings, onExit, Modifier.padding(top = if (compact) 10.dp else 18.dp))
+                HomeTopBar(
+                    wiredOff,
+                    onWiredOffChange,
+                    onOpenSettings,
+                    onExit,
+                    Modifier.padding(top = if (compact) 10.dp else 18.dp),
+                )
+                if (!cable) OpenWifiHint(Modifier.padding(top = gap))
                 IdentityHomeNotice(identity, Modifier.padding(top = gap))
                 WifiRestoreCard(Modifier.padding(top = gap))
-                HomeBanners(wiredState, wireless, wiredOnly, wirelessActions, Modifier.padding(top = gap))
+                HomeBanners(wiredState, wireless, wirelessActions, Modifier.padding(top = gap))
                 ConnectCard(
                     wiredState,
                     wireless,
                     identityLoaded,
-                    wiredOnly,
                     actions,
                     wirelessActions,
                     onShowProjection,
+                    cable = cable,
                     fillHeight = fill,
                     wide = wide,
                     modifier = (if (fill) Modifier.weight(1f) else Modifier)
@@ -130,34 +149,111 @@ internal fun HomeScreen(
     }
 }
 
-/** 顶栏：左边「设置」（靠近驾驶位，和设置页的「返回」同一位置），正中深浅色切换，右边应用标记和名称。 */
+/**
+ * 顶栏：左边应用标记和名称；右边一组是「关闭有线」开关、主题切换、「设置」、「退出」。
+ */
 @Composable
-private fun HomeTopBar(onOpenSettings: () -> Unit, onExit: () -> Unit, modifier: Modifier = Modifier) {
+private fun HomeTopBar(
+    wiredOff: Boolean,
+    onWiredOffChange: (Boolean) -> Unit,
+    onOpenSettings: () -> Unit,
+    onExit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     TopBar(
-        start = { TopBarButton(stringResource(R.string.action_settings), onOpenSettings, glyph = Glyphs.Gear) },
-        end = {
+        start = {
             AppMark()
             PageTitle(stringResource(R.string.app_name))
+        },
+        end = {
+            // 「关闭有线」：关掉后整个应用不再检测、不再走有线，只用无线（存在 hicar-wireless 的 wired_off）。
+            WiredOffToggle(wiredOff, onWiredOffChange)
+            ThemeToggle()
+            TopBarButton(stringResource(R.string.action_settings), onOpenSettings, glyph = Glyphs.Gear)
             // 退出：停连接、按原配置重新打开车机热点，然后结束进程（见 MainActivity.exitApp）。
             TopBarButton(stringResource(R.string.action_exit), onExit, glyph = Glyphs.Power)
         },
         modifier = modifier,
+        themeToggle = false,
     )
 }
 
+/** 顶栏上的「关闭有线」：点一下切换，开着时整块变成提醒色并显示「已关」。 */
+@Composable
+private fun WiredOffToggle(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    val compact = LocalCompact.current
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier
+            .heightIn(min = if (compact) 44.dp else 50.dp)
+            .clip(shape)
+            .background(if (checked) Palette.Button else Palette.Card)
+            .border(1.dp, if (checked) Palette.Button else Palette.CardBorder, shape)
+            .selectable(selected = checked, role = Role.Switch, onClick = { onChange(!checked) })
+            .padding(horizontal = if (compact) 10.dp else 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            Glyphs.Plug,
+            contentDescription = null,
+            tint = if (checked) Palette.Warn else Palette.Muted,
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            stringResource(R.string.home_wired_off),
+            style = UiType.topButton,
+            color = if (checked) Palette.ButtonText else Palette.Text,
+            maxLines = 1,
+        )
+        // 小开关：左边灰、右边亮，一眼看出现在是不是关了有线。
+        Box(
+            Modifier
+                .size(width = 30.dp, height = 18.dp)
+                .clip(RoundedCornerShape(percent = 50))
+                .background(if (checked) Palette.On else Palette.SwitchOff)
+                .padding(2.dp),
+            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            Box(Modifier.size(14.dp).clip(CircleShape).background(if (checked) Palette.Background else Palette.Muted))
+        }
+    }
+}
+
+/** 大字提示：无线要靠车机的 WiFi，没开就扫不了码。 */
+@Composable
+private fun OpenWifiHint(modifier: Modifier = Modifier) {
+    val compact = LocalCompact.current
+    Row(
+        modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(Glyphs.Wifi, contentDescription = null, tint = Palette.Accent, modifier = Modifier.size(if (compact) 28.dp else 32.dp))
+        Spacer(Modifier.size(if (compact) 10.dp else 14.dp))
+        Text(
+            stringResource(R.string.home_open_wifi),
+            style = UiType.cardTitle(compact).copy(fontSize = UiType.cardTitle(compact).fontSize * 1.3f),
+            color = Palette.Accent,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
 /**
- * 首页的卡片：有线在进行就显示有线的状态，无线在进行就显示无线的（等扫码时是二维码），都没有就是两种连法和「开始连接」。
+ * 首页的卡片：有线在进行就显示有线的状态，无线在进行就显示无线的（等扫码时是二维码），都没有就提示扫码和「开始连接」。
  * 除了等扫码，都是居中排：大图标、状态、一两句说明、按钮；内容少时在卡片里上下居中，多了能滚动。
+ * [cable] 为 true（插着线或有线在连）时，无线那块二维码 / 配对码的位置换成「请用数据线连接手机」。
  */
 @Composable
 private fun ConnectCard(
     wired: ConnectionUiState,
     wireless: WirelessUiState,
     identityLoaded: Boolean,
-    wiredOnly: Boolean,
     actions: HomeActions,
     wirelessActions: WirelessActions,
     onShowProjection: () -> Unit,
+    cable: Boolean,
     fillHeight: Boolean,
     wide: Boolean,
     modifier: Modifier,
@@ -178,7 +274,7 @@ private fun ConnectCard(
             wireless.phase != WirelessPhase.IDLE -> {
                 val qr = wireless.qrCode.takeIf { wireless.phase == WirelessPhase.WAITING_FOR_SCAN }
                 if (qr != null) {
-                    WirelessScanContent(wireless, qr, wirelessActions, fillHeight, wide)
+                    WirelessScanContent(wireless, qr, wirelessActions, fillHeight, wide, cable)
                 } else {
                     Hero(
                         fillHeight,
@@ -190,9 +286,9 @@ private fun ConnectCard(
             }
             else -> Hero(
                 fillHeight,
-                top = { Ways(wiredOnly, wide) },
-                body = { IdleLines(wireless, wiredOnly) },
-                buttons = { IdleButtons(wired, wireless, identityLoaded, wiredOnly, actions, wirelessActions) },
+                top = { StatusHead(Glyphs.Wifi, stringResource(R.string.home_way_scan_title), Palette.Text) },
+                body = { IdleLines(wireless) },
+                buttons = { IdleButtons(wired, wireless, identityLoaded, actions, wirelessActions) },
                 buttonsFirst = true,
             )
         }
@@ -271,75 +367,11 @@ private fun StatusHead(glyph: ImageVector, title: String, titleColor: Color) {
     )
 }
 
-/** 空闲：两种连法并排（窄屏上下排；开着「只用数据线连接」时只有插线）。 */
+/** 空闲时的小字：车机蓝牙和无线网络，自动连接的情况（只是说明的那些）。要处理的事在上方提示条里。 */
 @Composable
-private fun Ways(wiredOnly: Boolean, wide: Boolean) {
-    val scan: @Composable (Modifier) -> Unit = { m ->
-        WayTile(Glyphs.Wifi, stringResource(R.string.home_way_scan_title), stringResource(R.string.home_way_scan_text), m)
-    }
-    val cable: @Composable (Modifier) -> Unit = { m ->
-        WayTile(
-            Glyphs.Plug,
-            stringResource(R.string.home_way_cable_title),
-            stringResource(if (wiredOnly) R.string.home_way_cable_text_only else R.string.home_way_cable_text),
-            m,
-        )
-    }
-    when {
-        wiredOnly -> cable(Modifier.widthIn(max = WAY_TILE_MAX).fillMaxWidth())
-        wide -> Row(
-            Modifier.widthIn(max = WAY_TILE_MAX * 2 + 20.dp).fillMaxWidth().height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
-        ) {
-            scan(Modifier.weight(1f).fillMaxHeight())
-            cable(Modifier.weight(1f).fillMaxHeight())
-        }
-        else -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            scan(Modifier.fillMaxWidth())
-            cable(Modifier.fillMaxWidth())
-        }
-    }
-}
-
-private val WAY_TILE_MAX = 380.dp
-
-/** 一种连法：上面大图标，下面名称和一句话，居中。 */
-@Composable
-private fun WayTile(glyph: ImageVector, title: String, text: String, modifier: Modifier) {
-    val compact = LocalCompact.current
-    Column(
-        modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(Palette.SegmentBackground)
-            .padding(horizontal = 20.dp, vertical = if (compact) 16.dp else 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        IconTile(glyph, large = true)
-        Text(
-            title,
-            style = UiType.cardTitle(compact).copy(fontSize = UiType.rowTitle(compact).fontSize * 1.15f),
-            color = Palette.Text,
-            modifier = Modifier.padding(top = if (compact) 10.dp else 14.dp),
-        )
-        Text(
-            text,
-            style = UiType.rowSummary(compact),
-            color = Palette.Muted,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 4.dp),
-        )
-    }
-}
-
-/** 空闲时的小字：车机蓝牙和无线方式（或只用数据线），自动连接的情况（只是说明的那些）。要处理的事在上方提示条里。 */
-@Composable
-private fun IdleLines(wireless: WirelessUiState, wiredOnly: Boolean) {
-    if (wiredOnly) {
-        Line(stringResource(R.string.home_connect_wired_only_note), Palette.Muted)
-    } else {
-        Line(stringResource(R.string.wireless_tagline) + " " + wirelessNetworkText(wireless), Palette.Muted)
-        WirelessIdleLines(wireless)
-    }
+private fun IdleLines(wireless: WirelessUiState) {
+    Line(stringResource(R.string.wireless_tagline) + " " + wirelessNetworkText(wireless), Palette.Muted)
+    WirelessIdleLines(wireless)
 }
 
 /**
@@ -350,15 +382,14 @@ private fun IdleLines(wireless: WirelessUiState, wiredOnly: Boolean) {
 private fun HomeBanners(
     wired: ConnectionUiState,
     wireless: WirelessUiState,
-    wiredOnly: Boolean,
     actions: WirelessActions,
     modifier: Modifier,
 ) {
     if (wired.phase != Phase.IDLE || wireless.phase != WirelessPhase.IDLE) return
     val wiredNotice = wired.notice?.let { noticeText(it) }
-    val wirelessNotice = wireless.notice?.takeUnless { wiredOnly || it == WirelessNotice.WiredOnly }?.let { wirelessNoticeText(it) }
+    val wirelessNotice = wireless.notice?.takeUnless { it == WirelessNotice.WiredOnly }?.let { wirelessNoticeText(it) }
     // 缺身份参数由上面的身份提示卡片说，不重复。
-    val hold = wireless.autoHold?.takeIf { !wiredOnly && it.needsAction() && it != AutoHold.IDENTITY_MISSING }
+    val hold = wireless.autoHold?.takeIf { it.needsAction() && it != AutoHold.IDENTITY_MISSING }
     val holdText = hold?.let { wirelessAutoHoldText(it) }
     if (wiredNotice == null && wirelessNotice == null && holdText == null) return
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -382,7 +413,6 @@ private fun IdleButtons(
     wired: ConnectionUiState,
     wireless: WirelessUiState,
     identityLoaded: Boolean,
-    wiredOnly: Boolean,
     actions: HomeActions,
     wirelessActions: WirelessActions,
 ) {
@@ -393,10 +423,8 @@ private fun IdleButtons(
         else -> {
             // 手机插着却没在连（点过停止、还没同意 VPN 授权、插线时界面没开）：给一个连它的按钮，不用拔了重插。
             val plugged = remember(wired.phase, wired.notice, wireless.phase) { actions.phonePlugged() }
-            if (plugged) {
-                PillButton(stringResource(R.string.home_connect_plugged), actions.onStart, primary = wiredOnly, wide = wiredOnly)
-            }
-            if (!wiredOnly) WirelessIdleButtons(wireless, identityLoaded, wirelessActions)
+            if (plugged) PillButton(stringResource(R.string.home_connect_plugged), actions.onStart, primary = true, wide = true)
+            WirelessIdleButtons(wireless, identityLoaded, wirelessActions)
         }
     }
 }
@@ -456,11 +484,9 @@ private fun HomeFooter(prefs: WirelessPreferences, modifier: Modifier = Modifier
     }
 }
 
-/** 当前模式一句话：「无线 + 有线」或「只用数据线」，后面接开着的自动连接选项。首页页脚和设置页底部共用。 */
+/** 当前模式一句话：「无线 + 有线（插线自动走有线）」或「只用无线」。首页页脚和设置页底部共用。 */
 @Composable
 internal fun modeSummary(prefs: WirelessPreferences): String {
-    if (prefs.wiredOnly) return stringResource(R.string.home_mode_wired_only)
-    val parts = mutableListOf(stringResource(R.string.home_mode_both))
-    if (prefs.connectOnBluetooth) parts += stringResource(R.string.home_mode_connect_on_bt)
-    return parts.joinToString(" · ")
+    if (prefs.wiredOff) return stringResource(R.string.home_mode_wireless_only)
+    return stringResource(R.string.home_mode_both)
 }

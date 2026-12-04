@@ -111,6 +111,7 @@
     <string name="settings_title">设置</string>
     <string name="theme_light">浅色</string>
     <string name="theme_dark">深色</string>
+    <string name="theme_auto">自动</string>
     <string name="settings_apply_hint">大部分改动下次连接时生效</string>
     <string name="reconnect_reminder_title">需要重新连接</string>
     <string name="reconnect_reminder_projecting">「%1$s」已保存，正在投屏的这次不会变。断开后重新连接，就会用上新设置。</string>

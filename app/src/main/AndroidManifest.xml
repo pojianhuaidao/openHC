@@ -4,6 +4,17 @@
 
     <!-- 和手机之间的 TCP/UDP（经 USB 网卡）。 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!--
+        方控调试（设置 → 诊断 → 方控调试）：读当前前台包名要「使用情况访问权限」这个特殊权限，
+        声明了还得用户在系统设置里手动允许（调试页上有按钮直接跳过去）。读不到就只记按键，前台写「未知」。
+    -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- 方控调试：扫一遍已装机应用声明的广播动作，自动订阅 syu / FYT 平台应用发的按键广播。 -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
     <!-- 连接期间留在前台，切到后台不断（安卓 9 起要声明）。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- 安卓 14 起前台服务要按类型声明权限。 -->
