@@ -166,8 +166,13 @@ class MainActivity : ComponentActivity() {
 
     /**
      * 方控调试：按键在派发之前先抄一份给 [KeyDebugMonitor]（只在调试页开着记录时才真的记），
-     * 不影响原来谁吃谁不吃。
+     * 不影响原来谁吃谁不吃。放在 dispatchKeyEvent 是因为界面（Compose）先吃掉的那部分按键
+     * 到不了 onKeyDown，只有派发前这一层能看到全部。
+     *
+     * 这里的 RestrictedApi 只是 lint 对“调 androidx 的 ComponentActivity.dispatchKeyEvent 覆写”
+     * 的库分组保护，Activity 派发链本身是标准行为，照常交给 super。
      */
+    @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         KeyDebugMonitor.onKey(event)
         return super.dispatchKeyEvent(event)
