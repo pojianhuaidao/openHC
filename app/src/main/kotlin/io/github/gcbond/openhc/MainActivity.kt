@@ -38,7 +38,6 @@ import io.github.gcbond.openhc.connection.DeviceInfo
 import io.github.gcbond.openhc.connection.Notice
 import io.github.gcbond.openhc.connection.Phase
 import io.github.gcbond.openhc.connection.UsbAutoConnect
-import io.github.gcbond.openhc.keysdebug.KeyDebugMonitor
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.platform.net.VpnConsent
 import io.github.gcbond.openhc.platform.usb.PhoneUsbMode
@@ -53,7 +52,6 @@ import io.github.gcbond.openhc.startup.BootStartPolicy
 import io.github.gcbond.openhc.ui.HomeActions
 import io.github.gcbond.openhc.ui.HomeScreen
 import io.github.gcbond.openhc.ui.HiCarTheme
-import io.github.gcbond.openhc.ui.KeyDebugScreen
 import io.github.gcbond.openhc.ui.Palette
 import io.github.gcbond.openhc.ui.ProjectionScreen
 import io.github.gcbond.openhc.ui.ReconnectReminderDialog
@@ -162,20 +160,6 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         if (isFinishing && !exiting) exitApp()
         super.onDestroy()
-    }
-
-    /**
-     * 方控调试：按键在派发之前先抄一份给 [KeyDebugMonitor]（只在调试页开着记录时才真的记），
-     * 不影响原来谁吃谁不吃。放在 dispatchKeyEvent 是因为界面（Compose）先吃掉的那部分按键
-     * 到不了 onKeyDown，只有派发前这一层能看到全部。
-     *
-     * 这里的 RestrictedApi 只是 lint 对“调 androidx 的 ComponentActivity.dispatchKeyEvent 覆写”
-     * 的库分组保护，Activity 派发链本身是标准行为，照常交给 super。
-     */
-    @android.annotation.SuppressLint("RestrictedApi")
-    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        KeyDebugMonitor.onKey(event)
-        return super.dispatchKeyEvent(event)
     }
 
     /**
@@ -429,7 +413,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { HOME, SETTINGS, DEBUG, PROJECTION }
+private enum class Screen { HOME, SETTINGS, PROJECTION }
 
 @Composable
 private fun AppRoot(
@@ -502,11 +486,10 @@ private fun AppRoot(
         wireless.onSettingsClosed()
         screen = Screen.HOME
     }
-    // 返回键：设置页、方控调试页、投屏页都回上一级；投屏时连接保持，可以再回到投屏画面。
+    // 返回键：设置页、投屏页都回上一级；投屏时连接保持，可以再回到投屏画面。
     BackHandler(enabled = screen != Screen.HOME) {
         when (screen) {
             Screen.SETTINGS -> closeSettings()
-            Screen.DEBUG -> screen = Screen.SETTINGS
             else -> screen = Screen.HOME
         }
     }
@@ -562,9 +545,8 @@ private fun AppRoot(
         Screen.SETTINGS -> {
             val screenSpec = remember { io.github.gcbond.openhc.connection.DisplayArea.screenFor(context, settings.fullScreen) }
             val systemBluetooth = remember { DeviceInfo.localBluetoothAddress(context) }
-            SettingsScreen(settings, screenSpec, systemBluetooth, onBack = closeSettings, onOpenKeyDebug = { screen = Screen.DEBUG })
+            SettingsScreen(settings, screenSpec, systemBluetooth, onBack = closeSettings)
         }
-        Screen.DEBUG -> KeyDebugScreen(onBack = { screen = Screen.SETTINGS })
         Screen.PROJECTION -> if (projectionWireless) {
             ProjectionScreen(wState.projection, wDecoder, wTouchResets, onInput = wireless::sendInput)
         } else {

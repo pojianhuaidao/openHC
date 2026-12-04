@@ -521,7 +521,12 @@ class ConnectionController(context: Context) {
             is SessionEvent.VideoNegotiated -> {
                 current.touchNegotiated = event.video.touchInput
                 current.keyNegotiated = event.video.keyInput
-                MediaKeys.negotiated(current.keys, current.config.mediaKeyInput, event.video.keyInput)
+                MediaKeys.negotiated(
+                    current.keys,
+                    current.config.mediaKeyInput,
+                    event.video.keyInput,
+                    event.video.androidKeyCodes,
+                )
             }
             // PLAY 只在回控连上后才发：手机接受了 PLAY，回控就绪。
             SessionEvent.PlayAccepted -> {

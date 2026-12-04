@@ -50,7 +50,8 @@ sealed class HiSightOutput {
     /**
      * 能力协商完成、手机已给出视频端口：[width]×[height]、[fps] 是手机选定的编码参数，可用来预先配置解码器；
      * 实际尺寸以码流里的 SPS 为准（镜像模式下可能变化）。[touchInput]、[keyInput]、[textInput]
-     * 表示本次可以发送的输入类别。
+     * 表示本次可以发送的输入类别；[androidKeyCodes] 表示手机选了源设备类型 7，按键包可以带任意安卓键码
+     * （没选 7 时编码器只放行基础键）。
      */
     class StreamNegotiated(
         val width: Int,
@@ -59,6 +60,7 @@ sealed class HiSightOutput {
         val touchInput: Boolean,
         val keyInput: Boolean,
         val textInput: Boolean,
+        val androidKeyCodes: Boolean = false,
     ) : HiSightOutput()
 
     /** 手机接受了 PLAY，随后会在视频连接上推流。 */

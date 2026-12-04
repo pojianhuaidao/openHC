@@ -771,7 +771,9 @@ class ReceiverSession internal constructor(
                     HiSightChannel.CONTROL -> diag(SessionLayer.HISIGHT, "忽略投屏层对控制连接的连接请求", out)
                 }
                 is HiSightOutput.StreamNegotiated -> {
-                    val params = VideoParameters(o.width, o.height, o.fps, o.touchInput, o.keyInput, o.textInput)
+                    val params = VideoParameters(
+                        o.width, o.height, o.fps, o.touchInput, o.keyInput, o.textInput, o.androidKeyCodes,
+                    )
                     videoParameters = params
                     out.add(SessionEvent.VideoNegotiated(params))
                 }

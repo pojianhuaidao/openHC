@@ -133,6 +133,8 @@ class VideoParameters(
     val keyInput: Boolean,
     /** 本次可以发成文输入（实验）。 */
     val textInput: Boolean,
+    /** 手机选了源设备类型 7，按键包可以带任意安卓键码（没选 7 时只能发基础键）。 */
+    val androidKeyCodes: Boolean = false,
 ) {
     override fun toString() = "${width}x$height@$fps"
 }

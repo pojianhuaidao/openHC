@@ -64,7 +64,6 @@ internal fun SettingsScreen(
     screen: ScreenSpec,
     systemBluetoothAddress: String?,
     onBack: () -> Unit,
-    onOpenKeyDebug: () -> Unit = {},
 ) {
     val wireless = rememberWirelessSettingsState()
     BoxWithConstraints(
@@ -77,7 +76,7 @@ internal fun SettingsScreen(
         val side = if (maxWidth >= Dimens.WIDE_PAGE_MIN) Dimens.PageSide else Dimens.PageSideNarrow
         val rail = maxWidth - side * 2 >= RAIL_MIN
         val content: @Composable ColumnScope.(SettingsCategory) -> Unit = { category ->
-            CategoryContent(category, settings, screen, systemBluetoothAddress, wireless, onOpenKeyDebug)
+            CategoryContent(category, settings, screen, systemBluetoothAddress, wireless)
         }
         CompositionLocalProvider(LocalCompact provides compact) {
             Column(
@@ -170,7 +169,6 @@ private fun CategoryContent(
     screen: ScreenSpec,
     systemBluetoothAddress: String?,
     wireless: WirelessSettingsState,
-    onOpenKeyDebug: () -> Unit,
 ) {
     when (category) {
         SettingsCategory.PICTURE -> PictureSettingsSection(settings, screen)
@@ -181,11 +179,7 @@ private fun CategoryContent(
             }
         SettingsCategory.AUDIO -> AudioSettingsSection()
         SettingsCategory.KEYS -> MediaKeySettingsSection()
-        SettingsCategory.DIAGNOSTICS -> {
-            DiagnosticsSettingsSection()
-            Spacer(Modifier.height(12.dp))
-            KeyDebugEntry(onOpen = onOpenKeyDebug)
-        }
+        SettingsCategory.DIAGNOSTICS -> DiagnosticsSettingsSection()
         SettingsCategory.ABOUT -> AboutSettingsSection()
     }
 }

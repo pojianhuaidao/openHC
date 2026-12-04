@@ -406,6 +406,7 @@ class HiSightReceiver(
             touchInput = media.inputEvents.containsAll(Capabilities.TOUCH_EVENTS),
             keyInput = media.inputEvents.containsAll(Capabilities.KEY_EVENTS),
             textInput = Capabilities.TEXT_VENDOR in media.inputVendors,
+            androidKeyCodes = media.sourceDeviceType == UibcEncoder.SOURCE_ANDROID_KEYS,
         )
         out += HiSightOutput.Connect(HiSightChannel.VIDEO, media.videoPort)
         if (media.remoteControlPort != NO_PORT) {
