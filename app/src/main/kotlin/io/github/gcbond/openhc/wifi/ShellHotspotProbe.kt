@@ -22,12 +22,10 @@ import java.util.concurrent.Executors
  * 结果缓存 [TTL_MS]：一次 ADB 往返要一两秒，连接流程等不起，所以热点的名称/密码/BSSID 都从缓存里取（[cached]），
  * 真正的读取放在后台（[prefetch] 或 [read]）。
  *
- * [allowAsk] 为真时（车主在设置页打开了自动读取）才会请求车机授权、在车机上弹「允许调试吗」；关掉就只用已经授权过的钥匙，
- * 不弹框、读不到就算了。
+ * 本应用不再向车机申请调试授权：读取只用已经授权过的钥匙（静默通道），车机没授权就返回缓存，绝不弹「允许调试吗」。
  */
 internal class ShellHotspotProbe(
     context: Context,
-    private val allowAsk: () -> Boolean,
 ) : ShellHotspotSource {
     private val app = context.applicationContext
     private val shell by lazy { LocalAdbShell(app, TAG) }
@@ -67,7 +65,7 @@ internal class ShellHotspotProbe(
 
     override fun read(): ShellHotspot? {
         val command = helper.line(app.applicationInfo.sourceDir, HotspotInfoMain.READ)
-        val output = shell.output(command, allowAsk()) ?: return cached()
+        val output = shell.output(command, false) ?: return cached()
         val line = output.lineSequence().map { it.trim() }.firstOrNull { it.startsWith(HotspotInfoMain.HEADER + "|") }
         if (line == null) {
             Log.i(TAG, "小程序没给出热点信息（输出 ${output.length} 字节）")

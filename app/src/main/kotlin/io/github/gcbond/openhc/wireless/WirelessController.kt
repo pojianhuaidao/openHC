@@ -614,11 +614,11 @@ class WirelessController(
      * 第 [id] 次连接用的「按原配置重开热点」：手机认证过了、连接串还没发时，让系统把现在的热点停掉再开一次，
      * 保证下发的名称与口令就是系统此刻真正广播的（2026-12 实车：手机拿到连接串后 20 秒关蓝牙，一直没连上）。
      *
-     * 重开要经 shell 通道，[ShellSoftApRebuild] 会按「允许经车机本机 ADB 读热点」（[WirelessPreferences.carHotspotShell]）决定
-     * 能不能请求授权；要不要重开由「连接前重开一次车机热点」（[WirelessPreferences.carHotspotRebuild]）单独决定，与
+     * 重开要经 shell 通道，[ShellSoftApRebuild] 只用车机已经授权过的钥匙（不弹「允许调试吗」，本应用不再申请调试授权）；
+     * 要不要重开由「连接前重开一次车机热点」（[WirelessPreferences.carHotspotRebuild]）单独决定，与
      * 「自动打开车机热点」无关。这里只管把通道搭起来。
      */
-    private fun hotspotRebuild(): CarHotspotRebuild = ShellSoftApRebuild(app) { wirelessPrefs.carHotspotShell }
+    private fun hotspotRebuild(): CarHotspotRebuild = ShellSoftApRebuild(app)
 
     private fun granted(permission: String) =
         ContextCompat.checkSelfPermission(app, permission) == PackageManager.PERMISSION_GRANTED
