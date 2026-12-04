@@ -172,7 +172,9 @@ internal fun wirelessAutoHoldText(hold: AutoHold): String? = when (hold) {
     AutoHold.BLUETOOTH_OFF -> stringResource(R.string.wireless_auto_hold_bt_off)
     AutoHold.PERMISSIONS_MISSING -> stringResource(R.string.wireless_auto_hold_permissions)
     AutoHold.ADVERTISING_UNSUPPORTED -> stringResource(R.string.wireless_auto_hold_unsupported)
-    AutoHold.BLUETOOTH_ADDRESS_MISSING -> stringResource(R.string.wireless_auto_hold_address)
+    // 读不到车机蓝牙地址已经由无线提示（wireless_notice_bt_address）说清楚了，这条不再显示：
+    // 自动连接被它挡住时也不说，避免同一件事两条提示并排。
+    AutoHold.BLUETOOTH_ADDRESS_MISSING -> null
     AutoHold.FOREGROUND_UNAVAILABLE -> stringResource(R.string.wireless_auto_hold_foreground)
     AutoHold.START_FAILED -> stringResource(R.string.wireless_auto_hold_failed)
 }

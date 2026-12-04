@@ -37,7 +37,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -49,7 +48,6 @@ import io.github.gcbond.openhc.connection.ConnectionUiState
 import io.github.gcbond.openhc.connection.Notice
 import io.github.gcbond.openhc.connection.Phase
 import io.github.gcbond.openhc.connection.Step
-import io.github.gcbond.openhc.settings.WirelessPreferences
 import io.github.gcbond.openhc.wireless.AutoHold
 import io.github.gcbond.openhc.wireless.WirelessNotice
 import io.github.gcbond.openhc.wireless.WirelessPhase
@@ -90,8 +88,6 @@ internal fun HomeScreen(
     wiredOff: Boolean,
     onWiredOffChange: (Boolean) -> Unit,
 ) {
-    val context = LocalContext.current
-    val prefs = remember(context) { WirelessPreferences(context) }
     val identityLoaded = identity is IdentityLoader.Result.Loaded
     // 设置是在设置页里改的，回到首页时首页重新组合，这里每次读到的都是新值。
     val wiredState = wired.withoutIdentityNotice()
@@ -143,7 +139,7 @@ internal fun HomeScreen(
                         .fillMaxWidth()
                         .padding(top = gap, bottom = if (compact) 8.dp else 12.dp),
                 )
-                HomeFooter(prefs)
+                HomeFooter(wiredOff)
             }
         }
     }
@@ -397,7 +393,7 @@ private fun HomeBanners(
         wirelessNotice?.let { WarnBanner(it) }
         if (hold != null && holdText != null) {
             val (label, onAction) = when (hold) {
-                AutoHold.OVERLAY_MISSING, AutoHold.UI_NOT_SHOWN, AutoHold.BLUETOOTH_ADDRESS_MISSING ->
+                AutoHold.OVERLAY_MISSING, AutoHold.UI_NOT_SHOWN ->
                     stringResource(R.string.home_banner_open_settings) to actions.onOpenSettings
                 AutoHold.BLUETOOTH_OFF -> stringResource(R.string.wireless_action_enable_bt) to actions.onEnableBluetooth
                 AutoHold.PERMISSIONS_MISSING -> stringResource(R.string.wireless_action_grant) to actions.onStart
@@ -469,9 +465,9 @@ private fun WiredButtons(state: ConnectionUiState, actions: HomeActions, onShowP
     )
 }
 
-/** 页脚：左边当前模式，右边版本。 */
+/** 页脚：左边当前模式，右边版本。[wiredOff] 跟着「关闭有线」开关走，关了就是「只用无线」。 */
 @Composable
-private fun HomeFooter(prefs: WirelessPreferences, modifier: Modifier = Modifier) {
+private fun HomeFooter(wiredOff: Boolean, modifier: Modifier = Modifier) {
     val style = UiType.footer(LocalCompact.current)
     Row(
         modifier
@@ -479,14 +475,14 @@ private fun HomeFooter(prefs: WirelessPreferences, modifier: Modifier = Modifier
             .padding(bottom = if (LocalCompact.current) 8.dp else 14.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
-        Text(stringResource(R.string.home_mode, modeSummary(prefs)), style = style, color = Palette.Muted, modifier = Modifier.weight(1f))
+        Text(stringResource(R.string.home_mode, modeSummary(wiredOff)), style = style, color = Palette.Muted, modifier = Modifier.weight(1f))
         Text(stringResource(R.string.home_version, BuildConfig.VERSION_NAME), style = style, color = Palette.Muted)
     }
 }
 
-/** 当前模式一句话：「无线 + 有线（插线自动走有线）」或「只用无线」。首页页脚和设置页底部共用。 */
+/** 当前模式一句话：「无线 + 有线」或「只用无线」。按首页「关闭有线」的当前状态算，不看偏好里存的值。 */
 @Composable
-internal fun modeSummary(prefs: WirelessPreferences): String {
-    if (prefs.wiredOff) return stringResource(R.string.home_mode_wireless_only)
+internal fun modeSummary(wiredOff: Boolean): String {
+    if (wiredOff) return stringResource(R.string.home_mode_wireless_only)
     return stringResource(R.string.home_mode_both)
 }
