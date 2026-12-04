@@ -92,11 +92,16 @@ class WirelessPreferences(context: Context) {
         set(value) = prefs.edit { putString(KEY_CAR_HOTSPOT_CHANNEL, value) }
 
     /**
-     * 连接前让车机自带热点按原配置重开一次（默认关）：手机认证过了、连接串还没发时，经车机本机 ADB 把热点关一次再按同一份
-     * 配置开一次，不改名称、不改口令、不改加密方式，只为保证下发的名称和口令就是系统此刻真正广播的。
+     * 退出时按原配置重新打开车机热点（默认关）：设置页「启动」组里的「退出时重新打开车机热点」。
      *
-     * 和「自动打开车机热点」（[io.github.gcbond.openhc.wifi.CarHotspotAuto]）是两件事：那个管「热点没开着时替车主打开」，
-     * 这个管「热点已经开着时重开一次」，各自独立开关。重开失败只记日志，照样按现在开着的热点连。
+     * 打开后，退出 HiCar（首页「退出」按钮、首页返回键、最近任务划掉）时先停连接，再经车机本机的网络 ADB 调系统的
+     * `startTethering`，用系统里存着的名称、口令、频段把热点打开，名称和口令都不改、也不写日志；关着时只停连接，
+     * 直接结束进程，不碰热点。
+     *
+     * 键名沿用旧版「连接前重开一次车机热点」那一个（车机上存过的值继续有效），语义改成退出时重开：连接前重开这一版本
+     * 已经不再执行（`WirelessController` 里 `carHotspotRebuild` 恒为 false，与退出重开互不影响）。
+     *
+     * 重开一律静默执行，不申请 ADB 授权、不弹「允许调试吗」；车机没开网络 ADB 或没授权时只记日志，照样退出，不挡车主下车。
      */
     var carHotspotRebuild: Boolean
         get() = prefs.getBoolean(KEY_CAR_HOTSPOT_REBUILD, false)

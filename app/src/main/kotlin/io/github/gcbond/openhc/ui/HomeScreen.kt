@@ -170,7 +170,7 @@ private fun HomeTopBar(
             WiredOffToggle(wiredOff, onWiredOffChange)
             ThemeToggle()
             TopBarButton(stringResource(R.string.action_settings), onOpenSettings, glyph = Glyphs.Gear)
-            // 退出：停连接、按原配置重新打开车机热点，然后结束进程（见 MainActivity.exitApp）。
+            // 退出：停连接、按「退出时重新打开车机热点」开关决定要不要重开车机热点，然后结束进程（见 MainActivity.exitApp）。
             TopBarButton(stringResource(R.string.action_exit), onExit, glyph = Glyphs.Power)
         },
         modifier = modifier,

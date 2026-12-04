@@ -177,6 +177,7 @@ private fun CategoryContent(
         SettingsCategory.STARTUP ->
             BootStartSettingsSection(autoConnect = wireless.connectOnBluetooth && !wireless.wiredOnly) {
                 ConnectOnBluetoothSetting(wireless)
+                CarHotspotOnExitSetting()
             }
         SettingsCategory.AUDIO -> AudioSettingsSection()
         SettingsCategory.KEYS -> MediaKeySettingsSection()

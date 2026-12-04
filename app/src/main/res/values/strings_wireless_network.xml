@@ -13,8 +13,9 @@
     <string name="settings_wireless_mode_car">车机自带热点</string>
     <string name="settings_wireless_mode_direct_group">WiFi 直连组</string>
     <string name="settings_wireless_mode_direct_group_tag">试验</string>
-    <string name="settings_wireless_mode_direct_group_note">车机的 WiFi 要开着。连接时车机自己建一个直连组当组主，把这个组（组名、口令、组主地址、频率）发给手机，手机按直连组加入后再连车机的端口。建组期间车机原来的 WiFi 和车机热点会断开。\n\n本版只有这一条路：原来备选的「车机自带热点」连不上（手机只认直连组主），已经删掉。退出 HiCar 时结束进程，并按车机里存的热点配置重新打开车机热点（名称和密码都不改）。</string>
+    <string name="settings_wireless_mode_direct_group_note">车机的 WiFi 要开着。连接时车机自己建一个直连组当组主，把这个组（组名、口令、组主地址、频率）发给手机，手机按直连组加入后再连车机的端口。建组期间车机原来的 WiFi 和车机热点会断开。\n\n本版只有这一条路：原来备选的「车机自带热点」连不上（手机只认直连组主），已经删掉。退出 HiCar 时结束进程；想让它按车机里存的热点配置重新打开车机热点（名称和密码都不改），在设置页「启动」组里打开「退出时重新打开车机热点」（默认关）。</string>
     <string name="app_exit_restart_hotspot">正在退出：重新打开车机热点…</string>
+    <string name="app_exit_plain">正在退出…</string>
     <string name="app_exit_no_adb">退出时没能重新打开车机热点（%1$s），车机里存的热点配置没有改动。</string>
     <string name="settings_wireless_mode_car_note">名称和密码留空时自动从车机系统里读，一般不用填。热点要开着，或者打开下面的「自动打开车机热点」。</string>
     <string name="settings_car_hotspot_name">车机热点名（留空自动读取）</string>
@@ -79,9 +80,8 @@
     <string name="settings_car_hotspot_auto_closing">正在关掉车机热点……</string>
     <string name="settings_car_hotspot_auto_unsupported">这台车机的系统不支持自动打开热点，请在车机设置里自己打开。</string>
     <string name="settings_car_hotspot_auto_denied">车机系统不让 HiCar 打开热点，请在车机设置里自己打开。</string>
-    <string name="settings_car_hotspot_rebuild">连接前重开一次车机热点</string>
-    <string name="settings_car_hotspot_rebuild_hint">手机认证通过、HiCar 还没把热点名称和口令发下去的那一刻，经车机本机的网络 ADB 把车机热点关一次，再按同一份配置打开：名称、口令、加密方式都不改，车机设置里存的热点配置也不动。这样手机看到的就是系统此刻真正在广播的热点，不会认着上一次的旧热点连不上。\n\n热点重开的这一两秒里，车机自己连着的 WiFi 会断开重连，手机这边可能多等一会儿。\n\n要在车机的开发者选项里打开网络 ADB；没授权或重开失败只记日志，这次连接照样按现在开着的热点连下去，不会中断。\n\n和「自动打开车机热点」互不影响：那个管热点没开着时替你打开，这个只管连接前把热点重开一次（你自己打开的热点也算）。从下一次连接起生效。</string>
-    <string name="settings_car_hotspot_rebuild_confirm_text">打开后，手机连上来、认证通过时，HiCar 会通过车机本机的网络 ADB 把车机热点关一次，再按同一份配置（名称、口令、加密都不改）打开，然后才把热点名称和口令发给手机。\n\n重开的这一两秒里，车机自己连着的 WiFi 会断开重连；手机可能多等一会儿才连上。车机热点设置本身不会被改。\n\n重开要能经车机本机 ADB 操作热点（开发者选项里的网络 ADB）。没授权或重开失败时只记日志，这次连接照样按现在开着的热点连，不会中断。\n\n和「自动打开车机热点」是两个开关：那个管热点没开着时替你打开；这个只在连接前把热点重开一次，你自己打开的热点也会重开。从下一次连接起生效。</string>
-    <string name="settings_car_hotspot_rebuild_on">已打开：每次连接前让热点按原配置重开一次。</string>
+    <string name="settings_car_hotspot_on_exit">退出时重新打开车机热点</string>
+    <string name="settings_car_hotspot_on_exit_hint">打开后，退出 HiCar（首页「退出」按钮、首页返回键、最近任务划掉）时会先停掉正在进行的连接，再经车机本机的网络 ADB 按车机系统里存着的名称、口令、频段把车机热点打开：名称、口令、加密方式都不改，车机设置里存的热点配置也不动。\n\n车机自己原来连着的 WiFi 在这一两秒里会断开重连；车机没开网络 ADB 或没授权时只记日志，照样退出，不挡下车。\n\n重开是静默的：不会弹「允许 USB 调试吗」之类的授权框。关掉这项时退出只停连接、不动热点。改完立即生效，下次退出开始算。</string>
+    <string name="settings_car_hotspot_on_exit_on">已打开：每次退出都会按车机里存的热点配置重新打开热点。</string>
     <string name="settings_adb_failed">没有成功（超时或出错）。请导出诊断日志反馈。</string>
 </resources>

@@ -383,24 +383,38 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * 退出应用（首页按返回键）：停掉正在进行的连接，把车机热点按车机里存的配置重新打开，然后结束本进程。
+     * 退出应用（首页按返回键）：停掉正在进行的连接，按设置页「启动」组里的「退出时重新打开车机热点」决定要不要把车机热点
+     * 按车机里存的配置重新打开，然后结束本进程。这一项默认关，关着时只停连接、直接退出，不碰热点。
      *
      * 重开热点只经车机本机的网络 ADB 调系统的 `startTethering`（见 [AppExit]）：用系统里存着的名称、密码、频段，
-     * 不读、不打印、也不改热点名称和密码。ADB 没开、没授权时只记日志，照样退出，不挡车主下车。
+     * 不读、不打印、也不改热点名称和密码，也不申请 ADB 授权（不弹「允许调试吗」）。ADB 没开、没授权时只记日志，
+     * 照样退出，不挡车主下车。
      */
     private fun exitApp() {
         if (exiting) return
         exiting = true
-        Log.i(TAG, "退出应用：停连接，按原配置重开车机热点，然后结束进程")
-        Toast.makeText(this, R.string.app_exit_restart_hotspot, Toast.LENGTH_SHORT).show()
+        val reopenHotspot = wirelessPrefs.carHotspotRebuild
+        Log.i(
+            TAG,
+            "退出应用：停连接，" +
+                (if (reopenHotspot) "按原配置重开车机热点" else "不重开车机热点（开关关着）") +
+                "，然后结束进程",
+        )
+        Toast.makeText(
+            this,
+            if (reopenHotspot) R.string.app_exit_restart_hotspot else R.string.app_exit_plain,
+            Toast.LENGTH_SHORT,
+        ).show()
         // 先让连接收尾（拆直连组、断有线），再开热点：直连组和热点抢同一块 WiFi。
         wireless.stop()
         controller.stop()
         Thread({
-            val result = AppExit.reopenCarHotspot(this)
-            Log.i(TAG, "退出应用：${AppExit.describe(result)}")
-            if (result != AdbSwitchResult.DONE && result != AdbSwitchResult.ALREADY_ON) {
-                Log.i(TAG, "退出应用：车机里存的热点配置没有改动")
+            if (reopenHotspot) {
+                val result = AppExit.reopenCarHotspot(this)
+                Log.i(TAG, "退出应用：${AppExit.describe(result)}")
+                if (result != AdbSwitchResult.DONE && result != AdbSwitchResult.ALREADY_ON) {
+                    Log.i(TAG, "退出应用：车机里存的热点配置没有改动")
+                }
             }
             runOnUiThread {
                 finishAndRemoveTask()
