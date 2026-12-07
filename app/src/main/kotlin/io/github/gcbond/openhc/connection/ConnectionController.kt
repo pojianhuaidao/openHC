@@ -409,7 +409,7 @@ class ConnectionController(context: Context) {
 
         /**
          * 声音出口：音频回调在协议线程上，收尾时在执行器停下之后关。车机这边的焦点变化（别的应用抢走焦点等）
-         * 投到协议线程上发给手机；媒体焦点拿着与否报给 [MediaKeys]（媒体按钮会话跟着它建和关）。
+         * 投到协议线程上发给手机；媒体焦点拿着与否报给 [MediaKeys]（只记状态，媒体按钮会话按按键就绪常驻，不受它影响）。
          */
         val audio: AudioOutput = AudioOutput(app, id, mediaFocusChanged = { held -> MediaKeys.mediaFocus(keys, held) }) { change ->
             runner.submit { session.sendAudioFocus(change) }
@@ -532,6 +532,10 @@ class ConnectionController(context: Context) {
             SessionEvent.PlayAccepted -> {
                 current.inputReady = current.touchNegotiated && !current.tearingDown
                 if (current.keyNegotiated && !current.tearingDown) MediaKeys.ready(app, current.keys)
+            }
+            // 认证跑通：记进设置里的「已连接设备」。有线拿不到手机的蓝牙地址，只记最后一次连接时间。
+            is SessionEvent.Authenticated -> event.peerAuthId?.let { peerAuthId ->
+                (current.config.trustStore as? FileTrustStore)?.recordConnected(peerAuthId, null)
             }
             is SessionEvent.DeviceSessionReady -> CarHome.onDeviceSessionReady()
             SessionEvent.ProjectionPaused -> CarHome.onProjectionPaused("有线 #${current.id}")

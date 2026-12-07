@@ -29,6 +29,13 @@ interface AccessoryAuthenticator {
      */
     @Throws(MalformedMessageException::class)
     fun onMessage(message: String): List<AccessoryAction>
+
+    /**
+     * 手机侧确认配对（收到 ACK，或在认证成功后关掉认证子通道）后把配对记录写库。
+     *
+     * @return 是否真的写了库（没算出配对结果、或写盘失败时为 false）。
+     */
+    fun confirmPairing(): Boolean = false
 }
 
 /** 创建认证器所需的参数。身份是 ASCII 原文（不做十六进制解码），每个 1～64 字节。 */

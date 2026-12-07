@@ -43,7 +43,7 @@ internal class AudioOutput(
     private val attemptId: Int,
     /** 无线连接：音乐和导航多垫 [WIRELESS_CUSHION_MILLIS]（[AudioTuning.withCushion]），电话、提示与语音、铃声不垫。 */
     private val wireless: Boolean = false,
-    /** 我们是不是在替手机拿着媒体焦点，变化时在焦点线程上回调（媒体按钮会话跟着它建和关）。 */
+    /** 我们是不是在替手机拿着媒体焦点，变化时在焦点线程上回调（媒体按钮会话不跟着它开关，只用来记状态、定音频路由）。 */
     private val mediaFocusChanged: (Boolean) -> Unit = {},
     /** 把车机的焦点变化告诉手机（实现方投到协议线程上发）。 */
     private val tellPhone: (CarAudioFocus) -> Unit,

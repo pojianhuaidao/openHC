@@ -2,6 +2,7 @@ package io.github.gcbond.openhc.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,6 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.wireless.AutoHold
+import io.github.gcbond.openhc.wireless.PairMode
 import io.github.gcbond.openhc.wireless.WirelessNotice
 import io.github.gcbond.openhc.wireless.WirelessPhase
 import io.github.gcbond.openhc.wireless.WirelessUiState
@@ -64,6 +70,13 @@ internal fun ColumnScope.WirelessScanContent(
     cable: Boolean = false,
 ) {
     val compact = LocalCompact.current
+    // 连接码什么时候摆出来：用户点了「新增」（MANUAL_ADD）、本机一台设备都没记着（新手机得有码输），
+    // 或者车主自己点了下面的「手机提示输码？点这里显示配对码」。其余情况只给二维码——老手机自己带码回来。
+    var revealed by rememberSaveable(state.attempt) { mutableStateOf(false) }
+    val showPin = state.pairMode == PairMode.MANUAL_ADD || state.rememberedPeers == 0 || revealed
+    val pin = if (showPin) state.pinCode else null
+    // 只给二维码时留个兜底入口：手机那边没有记录、提示要输码时才点得出来。
+    val onReveal: (() -> Unit)? = if (!showPin && state.pinCode != null) ({ revealed = true }) else null
     if (wide && fillHeight) {
         Row(
             Modifier
@@ -79,8 +92,7 @@ internal fun ColumnScope.WirelessScanContent(
                 if (cable) {
                     CablePluggedPrompt()
                 } else {
-                    val pin = state.pinCode
-                    QrAndPin(qr, pin, QrPinLayout.plan(maxWidth.value, maxHeight.value, pin?.length ?: 0, compact))
+                    QrAndPin(qr, pin, QrPinLayout.plan(maxWidth.value, maxHeight.value, pin?.length ?: 0, compact), onReveal)
                 }
             }
             Spacer(Modifier.width(if (compact) 16.dp else 28.dp))
@@ -115,9 +127,8 @@ internal fun ColumnScope.WirelessScanContent(
             if (cable) {
                 CablePluggedPrompt()
             } else {
-                val pin = state.pinCode
                 val height = if (constraints.hasBoundedHeight) maxHeight.value else Float.POSITIVE_INFINITY
-                QrAndPin(qr, pin, QrPinLayout.plan(maxWidth.value, height, pin?.length ?: 0, compact))
+                QrAndPin(qr, pin, QrPinLayout.plan(maxWidth.value, height, pin?.length ?: 0, compact), onReveal)
             }
         }
         CompositionLocalProvider(LocalCenteredText provides true) {
@@ -154,9 +165,9 @@ private fun StopButton(state: WirelessUiState, actions: WirelessActions) {
     )
 }
 
-/** 二维码，下面一排连接码。 */
+/** 二维码，下面一排连接码；只给二维码时（[onRevealPin] 不为空）二维码下面留一句能点开的兜底入口。 */
 @Composable
-private fun QrAndPin(qr: String, pin: String?, size: QrPinSize) {
+private fun QrAndPin(qr: String, pin: String?, size: QrPinSize, onRevealPin: (() -> Unit)? = null) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(QrPinLayout.QR_MARGIN.dp))
         // 码图自带 2 个模块的白边：外面再补约 2 个模块的白边，静区凑够 4 个模块，好扫。浅色时白卡片上再描一圈细线。
@@ -172,6 +183,17 @@ private fun QrAndPin(qr: String, pin: String?, size: QrPinSize) {
         if (pin != null && size.pinBox > 0f) {
             Spacer(Modifier.height(size.pinTop.dp))
             PinBoxes(pin, size.pinBox.dp, size.pinGap.dp, description = stringResource(R.string.home_pin_description, pin))
+        }
+        if (pin == null && onRevealPin != null) {
+            // 只摆二维码时别让界面「无码可用」：手机提示要输码时在这儿点出来。
+            Spacer(Modifier.height(size.pinTop.coerceAtLeast(8f).dp))
+            Text(
+                stringResource(R.string.home_pin_reveal),
+                style = UiType.hint,
+                color = Palette.Accent,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.clickable(onClick = onRevealPin),
+            )
         }
         Spacer(Modifier.height(QrPinLayout.QR_MARGIN.dp))
     }

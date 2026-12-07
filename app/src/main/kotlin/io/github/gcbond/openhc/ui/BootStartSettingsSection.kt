@@ -29,6 +29,7 @@ import io.github.gcbond.openhc.startup.BootOutcome
 import io.github.gcbond.openhc.startup.BootRecord
 import io.github.gcbond.openhc.startup.BootStart
 import io.github.gcbond.openhc.startup.BootStartPolicy
+import io.github.gcbond.openhc.trust.PeerRecord
 import io.github.gcbond.openhc.wireless.WirelessNetworkPlan
 import java.text.DateFormat
 import java.util.Date
@@ -40,7 +41,13 @@ import java.util.Date
  * 车机系统的自启动管理（比亚迪直接打开它的对话框；别的车机只能说明，带本应用系统设置页的跳转），以及上次开机的结果。
  */
 @Composable
-internal fun BootStartSettingsSection(autoConnect: Boolean = false, extraRows: @Composable () -> Unit = {}) {
+internal fun BootStartSettingsSection(
+    autoConnect: Boolean = false,
+    devices: List<PeerRecord> = emptyList(),
+    onAddDevice: () -> Unit = {},
+    onForgetDevice: (PeerRecord) -> Unit = {},
+    extraRows: @Composable () -> Unit = {},
+) {
     val context = LocalContext.current
     var enabled by remember(context) { mutableStateOf(BootStart.isEnabled(context)) }
     var silent by remember(context) { mutableStateOf(BootStart.isSilent(context)) }
@@ -97,6 +104,9 @@ internal fun BootStartSettingsSection(autoConnect: Boolean = false, extraRows: @
         !notifications -> stringResource(R.string.settings_boot_silent_needs_notifications)
         else -> null
     }
+
+    // 第一组「已连接设备」：连过一次的手机记在这里，右上角「新增」去首页用二维码和连接码配对。
+    ConnectedDevicesSection(devices = devices, onAddDevice = onAddDevice, onForgetDevice = onForgetDevice)
 
     SettingsGroup(stringResource(R.string.settings_boot_title)) {
         SwitchRow(

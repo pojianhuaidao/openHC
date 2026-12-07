@@ -388,16 +388,30 @@ internal val LocalGroupTitles = compositionLocalOf { true }
  * 分组把第一行顶上那条裁掉。不带分隔线的内容（比如直接放一个 Text）也能放，只是和上一行之间没有线。
  */
 @Composable
-internal fun SettingsGroup(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsGroup(
+    title: String,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable RowScope.() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val compact = LocalCompact.current
     Column(modifier.fillMaxWidth()) {
-        if (LocalGroupTitles.current) {
-            Text(
-                title,
-                style = UiType.groupTitle(compact),
-                color = Palette.Muted,
-                modifier = Modifier.padding(start = 4.dp, bottom = if (compact) 6.dp else 8.dp),
-            )
+        // 有目录时组名默认不写（目录里已经写了）；有 [trailing]（比如「新增」按钮）就得写，否则按钮挂不出来。
+        if (LocalGroupTitles.current || trailing != null) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 4.dp, end = 4.dp, bottom = if (compact) 6.dp else 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    title,
+                    style = UiType.groupTitle(compact),
+                    color = Palette.Muted,
+                    modifier = Modifier.weight(1f),
+                )
+                if (trailing != null) trailing(this)
+            }
         }
         Column(
             Modifier

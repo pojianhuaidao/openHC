@@ -545,7 +545,22 @@ private fun AppRoot(
         Screen.SETTINGS -> {
             val screenSpec = remember { io.github.gcbond.openhc.connection.DisplayArea.screenFor(context, settings.fullScreen) }
             val systemBluetooth = remember { DeviceInfo.localBluetoothAddress(context) }
-            SettingsScreen(settings, screenSpec, systemBluetooth, onBack = closeSettings)
+            // 「已连接设备」：记着的手机台数一变（配对成功多一台、删掉一台）就重读一次，列表跟着刷新。
+            val deviceCount = wState.rememberedPeers
+            val devices = remember(deviceCount) { wireless.connectedDevices() }
+            SettingsScreen(
+                settings = settings,
+                screen = screenSpec,
+                systemBluetoothAddress = systemBluetooth,
+                devices = devices,
+                onAddDevice = {
+                    // 去首页，首页强制显示二维码和连接码（MANUAL_ADD）；配对完成后首页自己回到只显二维码。
+                    wireless.requestManualAdd()
+                    closeSettings()
+                },
+                onForgetDevice = { device -> wireless.forgetDevice(device.authId) },
+                onBack = closeSettings,
+            )
         }
         Screen.PROJECTION -> if (projectionWireless) {
             ProjectionScreen(wState.projection, wDecoder, wTouchResets, onInput = wireless::sendInput)

@@ -61,6 +61,7 @@ import io.github.gcbond.openhc.settings.WirelessPreferences
 import io.github.gcbond.openhc.startup.BootStart
 import io.github.gcbond.openhc.startup.BootStartPolicy
 import io.github.gcbond.openhc.trust.FileTrustStore
+import io.github.gcbond.openhc.trust.PeerRecord
 import io.github.gcbond.openhc.trust.TrustStoreCorruptException
 import io.github.gcbond.openhc.wifi.CarHotspotAuto
 import io.github.gcbond.openhc.wifi.CarHotspotAutoPreferences
@@ -245,6 +246,9 @@ class WirelessController(
 
     // ---------------------------------------------------------------- 对外操作（任意线程）
 
+    /** 设置里点了「新增」：下一次开始的等待把二维码和连接码都摆出来（见 [requestManualAdd]）。 */
+    private var manualAddRequested = false
+
     /**
      * 「开始无线连接」：亮二维码等扫码；最近连成功的那台手机蓝牙正连着车机时，同时由车机去拨它，谁先连上走谁
      * （手机自己回连在断开后一段时间内不会来，车机拨号不受这个限制）。运行时权限由界面先申请好（见 [WirelessStartFlow]）。
@@ -252,7 +256,26 @@ class WirelessController(
     fun start() = post {
         if (attempt != null) return@post
         cancelAutoRetry()
+        // 「开始」只是等手机来，配对方式按默认走：本机记着设备时首页只摆二维码。
         begin(Kind.MANUAL, dial = manualDialTarget())
+    }
+
+    /**
+     * 设置里「已连接设备」右边的「新增」：跳到首页，并把这一屏的配对方式切成 [PairMode.MANUAL_ADD]——
+     * 二维码和连接码都摆出来，给一台还没连过的手机用。没在连就顺手开始一次等待（否则首页空闲态没有码可看）；
+     * 配对完成后界面回到默认态（见 [WirelessUiState.pairMode]）。
+     */
+    fun requestManualAdd() = post {
+        manualAddRequested = true
+        val current = attempt
+        if (current == null) {
+            cancelAutoRetry()
+            begin(Kind.MANUAL, dial = manualDialTarget())
+        } else {
+            // 已经在等扫码：当场把连接码翻出来，不用重开一次连接。
+            apply(WirelessSignal.PairModeChanged(PairMode.MANUAL_ADD))
+            manualAddRequested = false
+        }
     }
 
     /**
@@ -402,6 +425,39 @@ class WirelessController(
         }
         cancelAutoRetry()
         begin(Kind.MANUAL)
+    }
+
+    /**
+     * 设置页「已连接设备」用：列出信任库里的手机。设备本身以信任库为准，名称、地址、最后连接时间来自旁路元数据
+     * （[FileTrustStore.devices]）。读不出来就当没有设备（设置页显示空态），不影响连接。
+     */
+    fun connectedDevices(): List<PeerRecord> = try {
+        FileTrustStore.open(trustDir).devices()
+    } catch (e: IOException) {
+        Log.w(TAG, "读配对记录失败：${e.message}")
+        emptyList()
+    }
+
+    /**
+     * 设置页删掉一台手机：只删这台手机的配对记录和旁路元数据，车机本机身份（identities）不动，其它手机照旧。
+     * 正在等待的那次连接用的是开始时的信任库快照，一并删掉，免得删完这台手机还能免码连上。
+     */
+    fun forgetDevice(peerAuthId: String, onDone: (Boolean) -> Unit = {}) = post {
+        val removed = try {
+            val store = FileTrustStore.open(trustDir)
+            val ok = store.forgetDevice(peerAuthId)
+            if (ok) {
+                (attempt?.config?.trustStore as? FileTrustStore)?.forgetDevice(peerAuthId)
+                // 首页「记着几台手机」跟着改：删掉最后一台时二维码旁边要重新给出连接码。
+                apply(WirelessSignal.RememberedPeersChanged(store.peerCount))
+            }
+            ok
+        } catch (e: IOException) {
+            Log.w(TAG, "删配对记录失败：${e.message}")
+            false
+        }
+        if (removed) Log.i(TAG, "删掉一台已连过的手机：元数据与配对记录都清了，车机本机身份没动")
+        onDone(removed)
     }
 
     /** 投屏视图换算好的触摸（主线程）。回控就绪前不发；发送在协议线程上做，异常就地接住。 */
@@ -596,7 +652,19 @@ class WirelessController(
         // 无线方式写进日志：诊断时不用再猜是热点还是直连组（设置值与本次实际走的网络一起记）。
         Log.i(TAG, "第 ${current.id} 次无线连接的无线方式：WiFi 直连组（车机自带热点备选已删）")
         setAutoHold(null)
-        apply(WirelessSignal.AttemptStarted(current.id, addressMismatch, autoReconnect = kind == Kind.AUTO, direct = directGroup))
+        apply(
+            WirelessSignal.AttemptStarted(
+                current.id,
+                addressMismatch,
+                autoReconnect = kind == Kind.AUTO,
+                direct = directGroup,
+                // 只有设置里点了「新增」这一次强制双显；其余情况按默认（记着设备就只给二维码）。
+                pairMode = if (manualAddRequested) PairMode.MANUAL_ADD else PairMode.AUTO,
+                // 一台都没记着时界面必须给出连接码，新手机第一次来才有码输。
+                rememberedPeers = trustStore.peerCount,
+            ),
+        )
+        manualAddRequested = false
         current.runner.start()
         watchTermination(current)
     }
@@ -951,7 +1019,7 @@ class WirelessController(
     private inner class Attempt(
         val id: Int,
         val kind: Kind,
-        config: WirelessReceiverConfig,
+        val config: WirelessReceiverConfig,
         adapter: BluetoothAdapter,
         host: HostIdentity,
         beaconOptions: ReconnectBeacon.Options?,
@@ -977,6 +1045,9 @@ class WirelessController(
 
         /** 这次连的手机的蓝牙地址：主动回连时是拨的那台，扫码时手机经蓝牙连上来才知道；投屏开始后记进「连成功过的手机」。 */
         var phoneAddress: String? = reconnect?.address
+
+        /** 这台手机的认证身份（[SessionEvent.Authenticated] 带上来），「已连接设备」靠它把连接记到对应那一条上。 */
+        var peerAuthId: String? = null
 
         val sink = ForwardingSink()
         val startedAt = SystemClock.elapsedRealtime()
@@ -1151,6 +1222,18 @@ class WirelessController(
         apply(WirelessSignal.Beacon(status))
     }
 
+    /**
+     * 把这次连上的手机记进「已连接设备」：可读名称、蓝牙地址、最后连接时间。
+     * 元数据只是给设置页显示用，写不进去不影响连接（见 [FileTrustStore.recordConnected]）。
+     */
+    private fun recordPeerConnected(current: Attempt, peerAuthId: String?) {
+        if (peerAuthId.isNullOrEmpty()) return
+        val store = current.config.trustStore as? FileTrustStore ?: return
+        store.recordConnected(peerAuthId, current.phoneAddress)
+        // 多了一台记着的手机：首页据此只出二维码，设置页的「已连接设备」跟着刷新。
+        apply(WirelessSignal.RememberedPeersChanged(store.peerCount))
+    }
+
     private fun onSessionEvent(current: Attempt, event: SessionEvent) {
         if (current !== attempt || current.finished) return
         apply(WirelessSignal.Session(event))
@@ -1168,6 +1251,12 @@ class WirelessController(
                 current.phoneAddress?.let { address ->
                     if (wirelessPrefs.rememberPhone(address)) Log.i(TAG, "记下连成功的手机（${MacText.mask(address)}），之后会自动连它")
                 }
+                recordPeerConnected(current, current.peerAuthId)
+            }
+            // 认证跑通（首次配对或免码回连）：记进设置里的「已连接设备」。
+            is SessionEvent.Authenticated -> {
+                current.peerAuthId = event.peerAuthId
+                recordPeerConnected(current, event.peerAuthId)
             }
             is SessionEvent.VideoNegotiated -> {
                 current.touchNegotiated = event.video.touchInput

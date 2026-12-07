@@ -45,6 +45,7 @@ import io.github.gcbond.openhc.BuildConfig
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.connection.ScreenSpec
 import io.github.gcbond.openhc.settings.AppSettings
+import io.github.gcbond.openhc.trust.PeerRecord
 
 /** 内容宽到这个值才在左边排分类目录。 */
 private val RAIL_MIN = 700.dp
@@ -63,6 +64,9 @@ internal fun SettingsScreen(
     settings: AppSettings,
     screen: ScreenSpec,
     systemBluetoothAddress: String?,
+    devices: List<PeerRecord>,
+    onAddDevice: () -> Unit,
+    onForgetDevice: (PeerRecord) -> Unit,
     onBack: () -> Unit,
 ) {
     val wireless = rememberWirelessSettingsState()
@@ -76,7 +80,7 @@ internal fun SettingsScreen(
         val side = if (maxWidth >= Dimens.WIDE_PAGE_MIN) Dimens.PageSide else Dimens.PageSideNarrow
         val rail = maxWidth - side * 2 >= RAIL_MIN
         val content: @Composable ColumnScope.(SettingsCategory) -> Unit = { category ->
-            CategoryContent(category, settings, screen, systemBluetoothAddress, wireless)
+            CategoryContent(category, settings, screen, systemBluetoothAddress, wireless, devices, onAddDevice, onForgetDevice)
         }
         CompositionLocalProvider(LocalCompact provides compact) {
             Column(
@@ -145,7 +149,7 @@ internal fun SettingsScreen(
 /** 设置的分类：左边目录的一项，对应一个分组。 */
 private enum class SettingsCategory(val label: Int) {
     PICTURE(R.string.settings_group_picture),
-    STARTUP(R.string.settings_boot_title),
+    STARTUP(R.string.settings_category_startup),
     AUDIO(R.string.settings_audio),
     KEYS(R.string.settings_media_keys),
     DIAGNOSTICS(R.string.settings_group_diagnostics),
@@ -169,11 +173,19 @@ private fun CategoryContent(
     screen: ScreenSpec,
     systemBluetoothAddress: String?,
     wireless: WirelessSettingsState,
+    devices: List<PeerRecord>,
+    onAddDevice: () -> Unit,
+    onForgetDevice: (PeerRecord) -> Unit,
 ) {
     when (category) {
         SettingsCategory.PICTURE -> PictureSettingsSection(settings, screen)
         SettingsCategory.STARTUP ->
-            BootStartSettingsSection(autoConnect = wireless.connectOnBluetooth && !wireless.wiredOnly) {
+            BootStartSettingsSection(
+                autoConnect = wireless.connectOnBluetooth && !wireless.wiredOnly,
+                devices = devices,
+                onAddDevice = onAddDevice,
+                onForgetDevice = onForgetDevice,
+            ) {
                 ConnectOnBluetoothSetting(wireless)
                 CarHotspotOnExitSetting()
             }

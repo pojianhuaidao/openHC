@@ -54,6 +54,18 @@ enum class WirelessStep {
     NEGOTIATING_PROJECTION,
 }
 
+/**
+ * 首页等扫码这一屏的配对方式。
+ *
+ * [AUTO]：自动进入的等待（开机、回前台），本机已经记着设备时只给二维码，配对码收起来——老手机会自己带码回来，
+ * 摊着配对码反而让人以为要输码。手机那边提示要输码时，界面上有入口当场把配对码翻出来。
+ * [MANUAL_ADD]：用户在设置里点了「新增」，二维码和配对码都给。
+ */
+enum class PairMode {
+    AUTO,
+    MANUAL_ADD,
+}
+
 /** 一次无线连接为什么结束。 */
 sealed class WirelessEndCause {
     /** 用户点了停止（或服务被系统结束）。 */
@@ -138,7 +150,20 @@ sealed class WirelessSignal {
         val autoReconnect: Boolean = false,
         /** 这次手机加入的是车机建的 WiFi 直连组，不是热点（设置里「无线方式」选了直连）。 */
         val direct: Boolean = false,
+        /** 这一屏的配对方式（见 [PairMode]）：用户点「新增」进来的是 [PairMode.MANUAL_ADD]。 */
+        val pairMode: PairMode = PairMode.AUTO,
+        /** 开始前本机记着的已连接设备台数（决定二维码和连接码是否都给）。 */
+        val rememberedPeers: Int = 0,
     ) : WirelessSignal()
+
+    /**
+     * 配对方式变了：设置里点了「新增」（[PairMode.MANUAL_ADD]），或者配对完成后回到默认（[PairMode.AUTO]）。
+     * 连接还没走到等扫码那一步时先记着，界面到那一刻按它摆。
+     */
+    data class PairModeChanged(val mode: PairMode) : WirelessSignal()
+
+    /** 已连接设备数量变了（新增、删除设备后）。 */
+    data class RememberedPeersChanged(val count: Int) : WirelessSignal()
 
     /** 开始不了（条件不满足），回到空闲。 */
     data class Blocked(val notice: WirelessNotice) : WirelessSignal()
@@ -171,6 +196,10 @@ data class WirelessUiState(
     val qrCode: String? = null,
     /** 6 位连接码（和二维码里的是同一个）；认证成功或手机从 WiFi 连上后清掉。 */
     val pinCode: String? = null,
+    /** 这一屏该怎么摆二维码和连接码（见 [PairMode]）。 */
+    val pairMode: PairMode = PairMode.AUTO,
+    /** 本机记着的已连接设备台数：0 台时二维码和连接码都给，新手机第一次来才有码可用。 */
+    val rememberedPeers: Int = 0,
     /**
      * 投屏段的状态，由有线的 [ConnectionReducer] 归并（WiFi 段与有线完全相同）：投屏页直接用它
      * （画面尺寸、第一帧、解码器问题、回控是否就绪）。
@@ -230,9 +259,15 @@ object WirelessReducer {
             projection = ConnectionReducer.reduce(ConnectionUiState(), ConnectionSignal.AttemptStarted(signal.attempt)),
             autoReconnect = signal.autoReconnect,
             direct = signal.direct,
+            pairMode = signal.pairMode,
+            rememberedPeers = signal.rememberedPeers,
             // 自动回到等待时留着上一次的结束原因，看得出刚才为什么断了。
             notice = if (signal.autoReconnect) state.notice else null,
         )
+
+        is WirelessSignal.PairModeChanged -> state.copy(pairMode = signal.mode)
+
+        is WirelessSignal.RememberedPeersChanged -> state.copy(rememberedPeers = signal.count)
 
         is WirelessSignal.Blocked -> WirelessUiState(notice = signal.notice, attempt = state.attempt, autoHold = state.autoHold)
 
@@ -300,7 +335,12 @@ object WirelessReducer {
                 next,
                 if (event.mode == AuthMode.PIN_PAIRING) WirelessStep.AUTH_PAIRING else WirelessStep.AUTH_TRUSTED,
             )
-            is SessionEvent.Authenticated -> connecting(next, WirelessStep.NEGOTIATING_WIFI).copy(qrCode = null, pinCode = null)
+            is SessionEvent.Authenticated -> connecting(next, WirelessStep.NEGOTIATING_WIFI).copy(
+                qrCode = null,
+                pinCode = null,
+                // 配对完成后回到默认态：下次进等待只给二维码（本机已经记着这台手机了）。
+                pairMode = PairMode.AUTO,
+            )
             is SessionEvent.PhoneConnected -> connecting(next, WirelessStep.WIFI_HANDSHAKE).copy(qrCode = null, pinCode = null)
             // WiFi 控制通道上握手完，认证早已在蓝牙上做完，手机接着就要设备会话。
             is SessionEvent.ControlHandshakeCompleted -> connecting(next, WirelessStep.DEVICE_SESSION)

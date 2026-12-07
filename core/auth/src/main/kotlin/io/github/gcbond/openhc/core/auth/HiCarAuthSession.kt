@@ -87,10 +87,23 @@ class HiCarAuthSession(
         }
     }
 
-    /** 认证 TCP 被关闭时调用。会话还没结束就按失败处理。 */
+    /**
+     * 认证 TCP 被关闭时调用。
+     *
+     * 会话还没结束就按失败处理；已经认证成功的关闭是手机侧的配对确认：手机存下车机公钥、把认证通道关掉，
+     * 到这一下才把配对记录写库（[KotlinAccessoryAuthenticator.confirmPairing]）。
+     * 关之前还有半条没解完的消息说明不是干净收尾，同样不写。
+     */
     fun onConnectionClosed(): List<HiCarAuthAction> {
-        if (isFinished) return emptyList()
+        val auth = authenticator
+        if (isFinished) {
+            if (auth != null && !framer.hasPendingData && auth.confirmPairing()) {
+                return listOf(HiCarAuthAction.Note("手机已确认配对并关闭认证子通道：本机的配对记录已写入"))
+            }
+            return emptyList()
+        }
         isFinished = true
+        // 没跑完的会话不写库：手机那边很可能没存下车机公钥，写了下次免码回连就会被手机以 errorCode=17 拒掉。
         return listOf(HiCarAuthAction.Failed(AuthFailure.ConnectionClosed(framer.hasPendingData)))
     }
 
@@ -228,7 +241,8 @@ class HiCarAuthSession(
                     val failure = action.failure
                     if (failure is AuthFailure.Peer && mode == AuthMode.TRUSTED_RECONNECT) {
                         actions += HiCarAuthAction.Note(
-                            "免码回连被手机拒绝（errorCode=${failure.errorCode}）：本机这台的配对记录已经删掉，下次连接会重新走输码配对",
+                            "免码回连被手机拒绝（errorCode=${failure.errorCode}）：本机这台的记录保留并标记为待重配，" +
+                                "下次它按免码回连来时按未信任处理，界面直接给二维码 + 配对码",
                         )
                     }
                     actions += HiCarAuthAction.Failed(failure)

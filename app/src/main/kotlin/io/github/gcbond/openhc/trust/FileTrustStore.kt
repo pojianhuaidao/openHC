@@ -8,6 +8,7 @@ import io.github.gcbond.openhc.core.auth.TrustStoreCodec
 import io.github.gcbond.openhc.core.auth.TrustStoreSnapshot
 import io.github.gcbond.openhc.core.auth.TrustedPeer
 import io.github.gcbond.openhc.core.common.MalformedMessageException
+import io.github.gcbond.openhc.core.common.toHex
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -27,8 +28,18 @@ class TrustStoreCorruptException(message: String) : IOException(message)
 class FileTrustStore private constructor(
     val file: File,
     initial: TrustStoreSnapshot,
+    /** 「已连接设备」要显示的名称/地址/最后连接时间，单独一份文件（见 [PeerMetaStore]）。 */
+    val meta: PeerMetaStore,
 ) : TrustStore {
     private var memory = InMemoryTrustStore(initial)
+
+    /**
+     * 被标记成「待重配」的对端（authId 十六进制）：手机拒了免码回连（errorCode=17）之后，本机记录照旧留着，
+     * 但它下次按免码回连来时按未信任处理，界面直接给二维码 + 配对码。
+     *
+     * 只放内存不落盘：重启后再被拒一次就会重新标记，不影响最终结果。
+     */
+    private val reconnectPending = linkedSetOf<String>()
 
     /** 已配对的手机数（日志用）。 */
     val peerCount: Int
@@ -60,6 +71,77 @@ class FileTrustStore private constructor(
         return true
     }
 
+    // ---- 「待重配」标记 ----
+
+    @Synchronized
+    override fun markReconnectPending(serviceId: ServiceId, authId: ByteArray) {
+        reconnectPending.add(authId.toHex())
+    }
+
+    @Synchronized
+    override fun isReconnectPending(serviceId: ServiceId, authId: ByteArray): Boolean =
+        reconnectPending.contains(authId.toHex())
+
+    @Synchronized
+    override fun clearReconnectPending(serviceId: ServiceId, authId: ByteArray) {
+        reconnectPending.remove(authId.toHex())
+    }
+
+    /** 认证跑通（免码回连或刚配好）：刷新「最后连接时间」。写不进去不影响连接，只是列表里的时间不动。 */
+    @Synchronized
+    override fun noteConnected(serviceId: ServiceId, authId: ByteArray) {
+        val hex = authId.toHex()
+        reconnectPending.remove(hex)
+        remember(hex)
+    }
+
+    // ---- 「已连接设备」 ----
+
+    /**
+     * 还信任的设备，按最后连接时间倒序。以信任记录为准：元数据丢了的也列出来（名称/时间留空），
+     * 免得用户以为手机不在列表里。
+     */
+    @Synchronized
+    fun devices(): List<PeerRecord> {
+        val records = meta.all().associateBy { it.authId }
+        return memory.snapshot().peers.map { peer ->
+            records[peer.authId.toHex()] ?: PeerRecord(peer.authId.toHex())
+        }.sortedByDescending { it.lastConnectedAt }
+    }
+
+    /** 某台设备连上了：记下名称/地址（拿不到就沿用旧的），设置页据此显示可读名称与最后连接时间。 */
+    @Synchronized
+    fun recordConnected(peerAuthId: String, address: String?, name: String? = null) {
+        remember(hexOf(peerAuthId), address, name)
+    }
+
+    /**
+     * 用户点「删除」：只删这台对端的信任记录和旁路元数据，返回是否真删掉了。
+     *
+     * 绝不动本机长期身份（identities）：那是车机自己的密钥，删了其它已配对的手机也会一起连不上。
+     */
+    @Synchronized
+    @Throws(IOException::class)
+    fun forgetDevice(peerAuthId: String): Boolean {
+        val hex = hexOf(peerAuthId)
+        val peer = memory.snapshot().peers.firstOrNull { it.authId.toHex() == hex } ?: return false
+        if (!removePeer(peer.serviceId, peer.authId)) return false
+        reconnectPending.remove(hex)
+        meta.forget(hex)
+        return true
+    }
+
+    private fun hexOf(authId: String): String = authId.toByteArray(Charsets.US_ASCII).toHex()
+
+    /** 元数据只是显示用：写盘失败不往上报，列表里那一条先空着。 */
+    private fun remember(hex: String, address: String? = null, name: String? = null) {
+        try {
+            meta.remember(hex, name = name, address = address)
+        } catch (e: IOException) {
+            // 忽略：名称/时间没写进去不影响认证和连接。
+        }
+    }
+
     override fun toString() = "FileTrustStore(${file.name}, ${peerCount} 台手机)"
 
     companion object {
@@ -79,14 +161,14 @@ class FileTrustStore private constructor(
             if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) throw IOException("建不了信任库目录 ${dir.path}")
             File(dir, TEMP_NAME).delete()
             val file = File(dir, FILE_NAME)
-            if (!file.exists()) return FileTrustStore(file, TrustStoreSnapshot.EMPTY)
+            if (!file.exists()) return FileTrustStore(file, TrustStoreSnapshot.EMPTY, PeerMetaStore.open(dir))
             if (!file.isFile) throw IOException("${file.path} 不是普通文件")
             val snapshot = try {
                 TrustStoreCodec.decode(file.readBytes())
             } catch (e: MalformedMessageException) {
                 throw TrustStoreCorruptException("信任库文件无法解析：${e.message}")
             }
-            return FileTrustStore(file, snapshot)
+            return FileTrustStore(file, snapshot, PeerMetaStore.open(dir))
         }
 
         /**

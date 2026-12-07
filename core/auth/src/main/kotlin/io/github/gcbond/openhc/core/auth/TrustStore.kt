@@ -120,11 +120,33 @@ interface TrustStore {
     /**
      * 删掉某台对端的配对记录，返回是否真的删掉了。
      *
-     * 只在对端明确拒绝免码回连时用：本机有记录、手机那边没有（常见于一次配对认证过了但会话没跑完），
-     * 留着这条记录会让每次回连都卡在同一个错误上，删掉后对方再来就按「没记录」走 PIN 配对。
+     * 用户在车机上「删除已连接设备」时用。只删对端记录，绝不动本机的长期身份
+     * （[TrustStoreSnapshot.identities]）：那是车机自己的密钥，删了会影响其它已配对的手机。
      * 默认实现不删（内存实现与落盘实现各自覆盖）。
      */
     fun removePeer(serviceId: ServiceId, authId: ByteArray): Boolean = false
+
+    /**
+     * 把某台对端标记为「待重配」：本机的记录照旧留着，但它下次按免码回连（has_pin=false）来时按未信任处理，
+     * 界面直接显示「二维码 + 配对码」，让用户在手机上删掉旧记录再重新扫码。
+     *
+     * 对端明确拒绝免码回连（errorCode=17，手机上没存下车机公钥）时用这个，不再删记录：
+     * 删记录会让用户在车机上看不出发生了什么，也丢掉了「这台手机配过」的痕迹。
+     * 默认实现不做事。
+     */
+    fun markReconnectPending(serviceId: ServiceId, authId: ByteArray) {}
+
+    /** 这台对端是否被标记成「待重配」；待重配期间不拿它的旧公钥做免码回连。 */
+    fun isReconnectPending(serviceId: ServiceId, authId: ByteArray): Boolean = false
+
+    /** 清掉「待重配」标记（重新配对写库成功、或用户删掉这台设备时）。默认实现不做事。 */
+    fun clearReconnectPending(serviceId: ServiceId, authId: ByteArray) {}
+
+    /**
+     * 某台对端认证成功（免码回连跑通）时调用，平台层据此更新「最后连接时间」这类旁路元数据。
+     * 默认实现不做事。
+     */
+    fun noteConnected(serviceId: ServiceId, authId: ByteArray) {}
 }
 
 /** 存储内容的快照，用于持久化（见 [TrustStoreCodec]）。 */
@@ -159,6 +181,9 @@ class InMemoryTrustStore(initial: TrustStoreSnapshot = TrustStoreSnapshot.EMPTY)
     private val identities = initial.identities.toMutableList()
     private val peers = initial.peers.toMutableList()
 
+    /** 被标记成「待重配」的对端（authId 十六进制）。记录本身还在 [peers] 里。 */
+    private val reconnectPending = linkedSetOf<String>()
+
     @Synchronized
     override fun findLocalIdentity(serviceId: ServiceId, authId: ByteArray): LocalIdentity? =
         identities.firstOrNull { it.matches(serviceId, authId) }
@@ -177,8 +202,25 @@ class InMemoryTrustStore(initial: TrustStoreSnapshot = TrustStoreSnapshot.EMPTY)
 
     /** 删除一台手机的信任记录（例如用户在车机上「忘记此设备」）。 */
     @Synchronized
-    override fun removePeer(serviceId: ServiceId, authId: ByteArray): Boolean =
-        peers.removeAll { it.matches(serviceId, authId) }
+    override fun removePeer(serviceId: ServiceId, authId: ByteArray): Boolean {
+        val removed = peers.removeAll { it.matches(serviceId, authId) }
+        reconnectPending.remove(authId.toHex())
+        return removed
+    }
+
+    @Synchronized
+    override fun markReconnectPending(serviceId: ServiceId, authId: ByteArray) {
+        reconnectPending.add(authId.toHex())
+    }
+
+    @Synchronized
+    override fun isReconnectPending(serviceId: ServiceId, authId: ByteArray): Boolean =
+        reconnectPending.contains(authId.toHex())
+
+    @Synchronized
+    override fun clearReconnectPending(serviceId: ServiceId, authId: ByteArray) {
+        reconnectPending.remove(authId.toHex())
+    }
 
     @Synchronized
     fun snapshot(): TrustStoreSnapshot = TrustStoreSnapshot(identities, peers)

@@ -77,13 +77,20 @@ class KotlinAccessoryAuthenticator(
     private var pakeClientBuilt = false
     private var sessionKey: ByteArray? = null
 
+    /** 本机对这台手机的信任记录；被标记成「待重配」时按没有记录对待（见 [TrustStore.markReconnectPending]）。 */
+    private val trustedPeer: TrustedPeer?
+
+    /** 交换阶段算出来的配对结果：等手机侧确认（ACK 或正常关闭认证子通道）后再写库。 */
+    private var pendingPairing: TrustedPeer? = null
+
     override var isFinished: Boolean = false
         private set
 
     init {
         identity = trustStore.findLocalIdentity(serviceId, selfId)
             ?: LocalIdentity(serviceId, selfId, random.draw(Ed25519Keys.KEY_LENGTH))
-        peerTrusted = trustStore.findPeer(serviceId, peerId) != null
+        trustedPeer = trustStore.findPeer(serviceId, peerId)?.takeIf { !trustStore.isReconnectPending(serviceId, peerId) }
+        peerTrusted = trustedPeer != null
     }
 
     @Throws(MalformedMessageException::class)
@@ -104,13 +111,14 @@ class KotlinAccessoryAuthenticator(
             val errorCode = (root["payload"] as? JsonObject)?.get("errorCode").numberAsInt() ?: HcError.INPUT_ERROR.code
             finish()
             // 免码回连被手机拒了：手机那边的配对状态和本机的对不上（常见于一次配对认证成功、但会话没跑完，手机没存下密钥）。
-            // 删掉本机这台的配对记录，它下次再来就按「没有记录」处理，重新走 PIN 配对，不至于每次都卡在这儿。
+            // 不删本机的记录（删了用户在车机上看不出发生过什么），改成标记「待重配」：
+            // 这台手机下次按免码回连来时按未信任处理，界面直接给二维码 + 配对码，用户在手机上删掉旧记录再扫码即可。
             if (pin == null && peerTrusted) {
-                // 删不删得掉都不改本次的错误上报：写盘失败就下次照旧被拒，不影响本轮。
+                // 标不标得上都不改本次的错误上报：写盘失败就下次照旧被拒，不影响本轮。
                 try {
-                    trustStore.removePeer(serviceId, peerId)
+                    trustStore.markReconnectPending(serviceId, peerId)
                 } catch (e: IOException) {
-                    // 忽略：只是清不掉记录，下次还会再试。
+                    // 忽略：只是标不上，下次还会再试。
                 }
             }
             return listOf(AccessoryAction.Failed(AuthFailure.Peer(errorCode)))
@@ -271,7 +279,8 @@ class KotlinAccessoryAuthenticator(
                 if (sts == null) {
                     if (pake != null || pakeClientBuilt) throw HcFailure(HcError.REPEATED_REFERENCE)
                     sts = StsServer(selfId, peerId, SESSION_KEY_LENGTH, identity, random) {
-                        trustStore.findPeer(serviceId, peerId)?.publicKey
+                        // 待重配期间不拿旧公钥去验：直接按未信任让它失败，界面会提示重新扫码。
+                        trustedPeer?.publicKey
                     }
                 }
             } else {
@@ -287,7 +296,13 @@ class KotlinAccessoryAuthenticator(
         is Parsed.PakeEnd -> pake!!.endResponse(parsed.request).also { sessionKey = pake!!.serviceKey.copyOf() }
         is Parsed.Exchange -> exchange(parsed.request)
         is Parsed.StsStart -> sts!!.startResponse(parsed.request)
-        is Parsed.StsEnd -> sts!!.endResponse(parsed.request).also { sessionKey = sts!!.serviceKey.copyOf() }
+        is Parsed.StsEnd -> sts!!.endResponse(parsed.request).also {
+            sessionKey = sts!!.serviceKey.copyOf()
+            // 手机回了 ACK（AUTH_ACK）：这就是它对本次配对的确认，配对记录在这里落库。
+            if (pendingPairing != null) confirmPairing()
+            // 免码回连也走这条：顺手记一下这台手机的最后连接时间（失败不影响认证）。
+            runCatching { trustStore.noteConnected(serviceId, peerId) }
+        }
         is Parsed.Response -> when (parsed.code) {
             // 应答类消息会落到新建的客户端子对象上，它还在初始态，原库报协议状态错误。
             HiChainCode.PAKE_RESPONSE, HiChainCode.PAKE_SERVER_CONFIRM_RESPONSE -> throw HcFailure(HcError.PROTOCOL_STATE_ERROR)
@@ -305,12 +320,32 @@ class KotlinAccessoryAuthenticator(
         } catch (e: IllegalArgumentException) {
             throw HcFailure(HcError.SAVE_LTPK_FAILED)
         }
-        try {
-            trustStore.commitPairing(identity, peer)
-        } catch (e: Exception) {
-            throw HcFailure(HcError.SAVE_LTPK_FAILED)
-        }
+        // 这里先不写库：交换成功只说明两边算出了同一把密钥，手机要等会话跑完才把车机公钥存下来。
+        // 早写会出现「车机自认已配对、手机没存下车机公钥」，下次免码回连被手机以 errorCode=17 拒掉。
+        // 所以先记着，等手机侧确认（回 ACK，或正常关闭认证子通道）再落库，见 [confirmPairing]。
+        pendingPairing = peer
         return result.response
+    }
+
+    /**
+     * 手机侧确认配对后把配对记录写库，返回是否真的写了。
+     *
+     * 确认的两种表现：手机回 ACK，或在认证成功后关掉认证子通道；没确认就结束的会话不写，
+     * 它下次按免码回连来时本机没有记录，按未信任给二维码 + 配对码重新配对。
+     */
+    override fun confirmPairing(): Boolean {
+        val peer = pendingPairing ?: return false
+        pendingPairing = null
+        return try {
+            trustStore.commitPairing(identity, peer)
+            // 重新配对成功：之前的「待重配」标记作废。
+            trustStore.clearReconnectPending(serviceId, peer.authId)
+            trustStore.noteConnected(serviceId, peer.authId)
+            true
+        } catch (e: Exception) {
+            // 写不进去：本次按没配对处理，手机下次来还是走输码配对。
+            false
+        }
     }
 
     private fun setResult(receivedCode: Int, actions: MutableList<AccessoryAction>) {

@@ -160,9 +160,12 @@ sealed class SessionEvent : SessionOutput {
         override fun toString() = "ControlHandshakeCompleted(加密=$encrypted)"
     }
 
-    /** 已回应手机的认证握手，开始认证：[mode] 是首次配对还是免码回连。 */
-    class AuthStarted(val mode: AuthMode) : SessionEvent() {
-        override fun toString() = "AuthStarted($mode)"
+    /**
+     * 已回应手机的认证握手，开始认证：[mode] 是首次配对还是免码回连。
+     * [peerAuthId] 是这台手机在对端信任记录里的身份（握手包里带上来），设置页靠它把连接记到「已连接设备」那一条上。
+     */
+    class AuthStarted(val mode: AuthMode, val peerAuthId: String? = null) : SessionEvent() {
+        override fun toString() = "AuthStarted($mode, peer=${peerAuthId?.take(8) ?: "无"})"
     }
 
     /** 首次配对：把 6 位连接码显示给用户，用户在手机上输入。 */
@@ -170,9 +173,12 @@ sealed class SessionEvent : SessionOutput {
         override fun toString() = "ShowPinCode(内容不显示)"
     }
 
-    /** 认证成功，会话密钥已交给后面几层（不经过事件）。 */
-    class Authenticated(val mode: AuthMode) : SessionEvent() {
-        override fun toString() = "Authenticated($mode)"
+    /**
+     * 认证成功，会话密钥已交给后面几层（不经过事件）。
+     * [peerAuthId] 同 [AuthStarted]：上层据此更新「已连接设备」的最后连接时间。
+     */
+    class Authenticated(val mode: AuthMode, val peerAuthId: String? = null) : SessionEvent() {
+        override fun toString() = "Authenticated($mode, peer=${peerAuthId?.take(8) ?: "无"})"
     }
 
     /** 设备会话的控制连接已切到加密，开始保活；[keepAlive] 是手机选的保活方式。 */

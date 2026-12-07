@@ -2,6 +2,8 @@
 <resources>
     <!-- 设置页：开机自动打开 -->
     <string name="settings_boot_title">启动</string>
+    <!-- 左边目录的分类名：这一页最上面还有一组「已连接设备」，所以叫「启动与连接」。 -->
+    <string name="settings_category_startup">启动与连接</string>
     <string name="settings_boot">开机自动打开 HiCar</string>
     <string name="settings_boot_hint">车机开机、或熄火后再点火时自动打开 HiCar。有的车机还要在系统里允许自启动，打开后按下面的提示设置。下次开机或点火时生效。</string>
     <string name="settings_boot_wired">开机打开 HiCar 后等插线，插上手机就连接。</string>

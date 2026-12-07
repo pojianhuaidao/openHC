@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 设置页第一组：已连接设备（连过一次的手机自动记在这里） -->
+    <string name="settings_devices_title">已连接设备</string>
+    <string name="settings_devices_add">新增</string>
+    <string name="settings_devices_delete">删除</string>
+    <string name="settings_devices_cancel">取消</string>
+    <string name="settings_devices_empty">还没有连过的手机。手机连上车机一次（扫码或插线）就会自动记在这里，下次上车不用再扫码；也可以点右上角「新增」，用首页的二维码和连接码配对。</string>
+    <string name="settings_devices_unknown">未命名手机</string>
+    <string name="settings_devices_last">最后连接：%1$s</string>
+    <string name="settings_devices_last_with_address">%1$s · %2$s</string>
+    <string name="settings_devices_never">还没连过</string>
+    <string name="settings_devices_delete_confirm">删除「%1$s」后，这台手机下次上车要重新扫码配对；车机自己的身份和其它手机都不受影响。确定删除？</string>
+</resources>

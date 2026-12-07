@@ -340,7 +340,8 @@ class ReceiverSession internal constructor(
             control -> onControlClosed(out)
             authConn -> {
                 // 认证成功之后手机关掉认证连接是正常的；之前关掉就是认证失败。
-                if (!authSucceeded) handleAuth(call(SessionLayer.AUTH) { checkNotNull(auth).onConnectionClosed() }, out)
+                // 两种情况都要通知认证器：成功后的关闭是手机侧的配对确认，配对记录到这一下才落库。
+                handleAuth(call(SessionLayer.AUTH) { checkNotNull(auth).onConnectionClosed() }, out)
             }
             dmsdpConn -> {
                 handleDmsdp(call(SessionLayer.DMSDP) { checkNotNull(dmsdp).onClosed(DmsdpChannel.SESSION, nowMillis) }, out)
@@ -549,7 +550,7 @@ class ReceiverSession internal constructor(
                 is HiCarAuthAction.Send -> write(authConn, a.bytes, out)
                 is HiCarAuthAction.HandshakeAnswered -> {
                     authAnswered = true
-                    out.add(SessionEvent.AuthStarted(a.mode))
+                    out.add(SessionEvent.AuthStarted(a.mode, a.peerAuthId))
                     a.pinCode?.let { out.add(SessionEvent.ShowPinCode(it)) }
                 }
                 is HiCarAuthAction.Succeeded -> {
@@ -557,7 +558,7 @@ class ReceiverSession internal constructor(
                     a.sessionKey.fill(0)
                     authSucceeded = true
                     phoneVersion = a.phoneVersion
-                    out.add(SessionEvent.Authenticated(a.mode))
+                    out.add(SessionEvent.Authenticated(a.mode, a.peerAuthId))
                     if (pendingDmsdpRequests.isNotEmpty()) {
                         val waiting = ArrayList(pendingDmsdpRequests)
                         pendingDmsdpRequests.clear()
