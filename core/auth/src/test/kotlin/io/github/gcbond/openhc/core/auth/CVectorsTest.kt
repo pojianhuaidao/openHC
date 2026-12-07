@@ -35,6 +35,8 @@ class CVectorsTest {
         val store = InMemoryTrustStore()
         val auth = KotlinAccessoryAuthenticator(carConfig(Synthetic.PIN), store, SequenceRandom(seed("pair")))
         replay(auth, Vectors.phoneMessages("pair"))
+        // 配对记录等手机侧确认（回 ACK 或关掉认证子通道）才落库，这里手工确认一次。
+        assertTrue(auth.confirmPairing())
         return store
     }
 
@@ -56,7 +58,8 @@ class CVectorsTest {
         assertEquals(108, random.drawn)
         assertTrue(auth.isFinished)
 
-        // 配对成功后信任库里有本机身份和手机记录
+        // 配对成功后信任库里有本机身份和手机记录（手机侧确认之后才写库）
+        assertTrue(auth.confirmPairing())
         val snapshot = store.snapshot()
         assertEquals(1, snapshot.identities.size)
         assertEquals(1, snapshot.peers.size)

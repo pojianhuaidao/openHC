@@ -10,6 +10,7 @@ import io.github.gcbond.openhc.core.auth.TrustedPeer
 import io.github.gcbond.openhc.core.common.MalformedMessageException
 import io.github.gcbond.openhc.core.common.toHex
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 
@@ -159,7 +160,7 @@ class FileTrustStore private constructor(
         @Throws(IOException::class)
         fun open(dir: File): FileTrustStore {
             if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) throw IOException("建不了信任库目录 ${dir.path}")
-            File(dir, TEMP_NAME).delete()
+            deleteEventually(File(dir, TEMP_NAME))
             val file = File(dir, FILE_NAME)
             if (!file.exists()) return FileTrustStore(file, TrustStoreSnapshot.EMPTY, PeerMetaStore.open(dir))
             if (!file.isFile) throw IOException("${file.path} 不是普通文件")
@@ -200,10 +201,44 @@ class FileTrustStore private constructor(
                     out.flush()
                     out.fd.sync()
                 }
-                if (!temp.renameTo(target)) throw IOException("把临时文件改名为 ${target.name} 失败")
+                if (!temp.renameTo(target)) replaceByCopy(temp, target)
             } catch (e: IOException) {
-                temp.delete()
+                deleteEventually(temp)
                 throw e
+            }
+        }
+
+        /**
+         * 改名失败时的退路：只有目标已存在、且所在文件系统不支持把改名覆盖到已存在的文件时才会走到这里
+         * （安卓的 ext4/f2fs 支持，直接改名的原子路径正常；电脑上跑单元测试的 NTFS 不支持）。
+         * 这条路不是原子的，只用于「系统不接受 rename 覆盖」的环境，写完删掉临时文件。
+         */
+        @Throws(IOException::class)
+        private fun replaceByCopy(temp: File, target: File) {
+            if (!target.exists()) throw IOException("把临时文件改名为 ${target.name} 失败")
+            FileInputStream(temp).use { input ->
+                FileOutputStream(target).use { out ->
+                    input.copyTo(out)
+                    out.flush()
+                    out.fd.sync()
+                }
+            }
+            deleteEventually(temp)
+        }
+
+        /**
+         * 删掉一个临时文件；删不掉时短重试几次（最多约 50 毫秒）。删不掉也不抛：临时文件不影响正确性，
+         * 下次 [open] 还会再清一次。
+         */
+        private fun deleteEventually(file: File) {
+            for (attempt in 0 until 5) {
+                if (file.delete() || !file.exists()) return
+                try {
+                    Thread.sleep(10L)
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return
+                }
             }
         }
     }

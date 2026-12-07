@@ -166,16 +166,23 @@ internal class FakeAuth(private val calls: MutableList<String>) : AuthLayer {
     }
     var lastSessionKey: ByteArray? = null
 
+    /** 认证成功之后的关闭是手机侧的配对确认（真认证器同样不再报错），之前关闭才算失败。 */
+    private var succeeded = false
+
     override fun feed(data: ByteArray, offset: Int, length: Int): List<HiCarAuthAction> {
         val text = data.text(offset, length)
         calls += "auth.feed($text)"
         val out = onFeed(text)
-        out.filterIsInstance<HiCarAuthAction.Succeeded>().forEach { lastSessionKey = it.sessionKey }
+        out.filterIsInstance<HiCarAuthAction.Succeeded>().forEach {
+            lastSessionKey = it.sessionKey
+            succeeded = true
+        }
         return out
     }
 
     override fun onConnectionClosed(): List<HiCarAuthAction> {
         calls += "auth.closed"
+        if (succeeded) return emptyList()
         return listOf(HiCarAuthAction.Failed(AuthFailure.ConnectionClosed(false)))
     }
 }

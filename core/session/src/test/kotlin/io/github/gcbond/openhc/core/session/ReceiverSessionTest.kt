@@ -179,14 +179,14 @@ class ReceiverSessionTest {
         assertEquals(listOf("write CONTROL accept:19:40001"), d.listening(SessionChannel.AUTH, 40001))
         assertEquals(emptyList(), d.accepted(SessionChannel.AUTH))
         assertEquals(
-            listOf("write AUTH hello-reply", "event AuthStarted(PIN_PAIRING)", "event ShowPinCode(内容不显示)"),
+            listOf("write AUTH hello-reply", "event AuthStarted(PIN_PAIRING, peer=peer)", "event ShowPinCode(内容不显示)"),
             d.data(SessionChannel.AUTH, "hello"),
         )
 
         // 业务 20 在认证完成前到达：先留着，认证成功后再开监听、回端口。
         assertEquals(listOf("diag"), d.data(SessionChannel.CONTROL, "dmsdp?"))
         assertEquals(
-            listOf("write AUTH done-reply", "event Authenticated(PIN_PAIRING)", "listen DMSDP_SESSION $ip:0"),
+            listOf("write AUTH done-reply", "event Authenticated(PIN_PAIRING, peer=peer)", "listen DMSDP_SESSION $ip:0"),
             d.data(SessionChannel.AUTH, "done"),
         )
         assertEquals(listOf("write CONTROL accept:20:40002"), d.listening(SessionChannel.DMSDP_SESSION, 40002))
@@ -358,7 +358,8 @@ class ReceiverSessionTest {
         val d = Driver()
         d.toAuthenticated()
         assertEquals(listOf("close AUTH"), d.closed(SessionChannel.AUTH))
-        assertTrue("auth.closed" !in d.layers.calls)
+        // 成功之后的关闭要通知认证器：手机侧靠这一下确认配对，配对记录到这才落库。
+        assertTrue("auth.closed" in d.layers.calls)
     }
 
     /** 显示服务的暂停（202）报成「手机暂停投屏」，连接照常；别的动作、别的服务只记诊断。 */

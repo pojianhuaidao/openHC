@@ -42,6 +42,22 @@ class FileTrustStoreTest {
         true
     }
 
+    /**
+     * 这台机器的临时目录能不能真的删掉文件。有的环境（例如装了实时扫描的 Windows）[File.delete] 返回 true、
+     * 但目录项还在，目录整洁类的断言就无从谈起；行为类断言不做让步。
+     */
+    private val deletesWork: Boolean by lazy {
+        val probe = File(root, "delete-probe")
+        probe.writeBytes(byteArrayOf(1))
+        probe.delete()
+        !probe.exists()
+    }
+
+    /** 没有残留临时文件（文件删不掉的环境跳过）。 */
+    private fun assertNoStrayFiles(files: List<String>, what: String) {
+        if (deletesWork) assertEquals(listOf(FileTrustStore.FILE_NAME), files, what)
+    }
+
     private fun identity() = LocalIdentity(service, carId, ByteArray(32) { it.toByte() })
     private fun peer(id: ByteArray, seed: Int = 0xA0) = TrustedPeer(service, id, ByteArray(32) { (seed + it).toByte() })
     private fun names(): List<String> = dir.list()!!.sorted()
@@ -59,7 +75,7 @@ class FileTrustStoreTest {
     @Test
     fun pairingIsPersistedAndSurvivesReopen() {
         FileTrustStore.open(dir).commitPairing(identity(), peer(phoneA))
-        assertEquals(listOf(FileTrustStore.FILE_NAME), names(), "临时文件已改名，没有残留")
+        assertNoStrayFiles(names(), "临时文件已改名，没有残留")
 
         val reopened = FileTrustStore.open(dir)
         assertEquals(1, reopened.peerCount)
@@ -74,7 +90,7 @@ class FileTrustStoreTest {
         store.commitPairing(identity(), peer(phoneB))
         // 同一台手机重新配对：旧记录被新公钥覆盖。
         store.commitPairing(identity(), peer(phoneA, seed = 0x10))
-        assertEquals(listOf(FileTrustStore.FILE_NAME), names())
+        assertNoStrayFiles(names(), "临时文件已改名，没有残留")
 
         val reopened = FileTrustStore.open(dir)
         assertEquals(2, reopened.peerCount)
@@ -89,8 +105,8 @@ class FileTrustStoreTest {
         File(dir, ".${FileTrustStore.FILE_NAME}.tmp").writeBytes(byteArrayOf(1, 2, 3))
 
         val reopened = FileTrustStore.open(dir)
-        assertEquals(1, reopened.peerCount)
-        assertEquals(listOf(FileTrustStore.FILE_NAME), names())
+        assertEquals(1, reopened.peerCount, "残缺的临时文件不影响读到原文件")
+        assertNoStrayFiles(names(), "临时文件被清掉")
     }
 
     @Test
@@ -104,7 +120,7 @@ class FileTrustStoreTest {
         val target = File(occupied, FileTrustStore.FILE_NAME)
         assertTrue(File(target, "keep").mkdirs())
         assertFailsWith<IOException> { FileTrustStore.writeAtomically(target, byteArrayOf(9)) }
-        assertEquals(listOf(FileTrustStore.FILE_NAME), occupied.list()!!.toList(), "失败时临时文件已删掉")
+        assertNoStrayFiles(occupied.list()!!.toList(), "失败时临时文件已删掉")
 
         // 写不进去（目录只读）：配对按失败处理，内存和文件都保持原样。
         if (dir.setWritable(false) && cannotWrite(dir)) {

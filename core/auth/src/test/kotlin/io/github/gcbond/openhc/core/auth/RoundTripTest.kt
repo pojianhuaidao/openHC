@@ -36,7 +36,10 @@ class RoundTripTest {
     private fun pair(store: TrustStore, phoneStore: TestPhone.Store = TestPhone.Store(), carPin: String = "135724", phonePin: String = carPin): Outcome {
         val car = KotlinAccessoryAuthenticator(carConfig(carPin), store, random)
         val phone = TestPhone(Synthetic.SERVICE, Synthetic.PHONE_ID, Synthetic.CAR_ID, phonePin, random, phoneStore)
-        return converse(car, phone, phone.startPake())
+        val outcome = converse(car, phone, phone.startPake())
+        // 配对记录等手机侧确认（回 ACK 或关掉认证子通道）才落库，这里模拟手机确认。
+        car.confirmPairing()
+        return outcome
     }
 
     private fun sts(store: TrustStore, phoneStore: TestPhone.Store): Outcome {
@@ -118,16 +121,29 @@ class RoundTripTest {
     }
 
     @Test
-    fun storeFailureDuringExchangeIsReportedAndNothingSucceeds() {
+    fun storeFailureWhenPhoneConfirmsIsReportedAndNothingIsWritten() {
         val failing = object : TrustStore {
+            var commits = 0
             override fun findLocalIdentity(serviceId: ServiceId, authId: ByteArray): LocalIdentity? = null
             override fun findPeer(serviceId: ServiceId, authId: ByteArray): TrustedPeer? = null
-            override fun commitPairing(identity: LocalIdentity, peer: TrustedPeer) = throw IOException("磁盘满")
+            override fun commitPairing(identity: LocalIdentity, peer: TrustedPeer) {
+                commits++
+                throw IOException("磁盘满")
+            }
         }
-        val outcome = pair(failing)
-        assertEquals(HcError.SAVE_LTPK_FAILED, outcome.localError())
-        assertEquals("{\"message\":32896, \"payload\":{\"errorCode\":31}}", outcome.car.sent().last())
-        assertTrue(outcome.car.none { it is AccessoryAction.Succeeded })
+        val car = KotlinAccessoryAuthenticator(carConfig("135724"), failing, random)
+        val phone = TestPhone(Synthetic.SERVICE, Synthetic.PHONE_ID, Synthetic.CAR_ID, "135724", random)
+        val outcome = converse(car, phone, phone.startPake())
+        // 交换阶段照旧出结果（会话密钥两边都拿到了），但配对记录一条都没写。
+        assertEquals(listOf(2, 3, 0), outcome.car.resultCodes())
+        assertEquals(0, failing.commits)
+        // 手机侧确认（ACK）时写库失败：不认这次配对，报本地错误让上层提示重配。
+        val ack = car.onMessage("{\"message\":18,\"payload\":{}}")
+        assertEquals(HcError.SAVE_LTPK_FAILED, assertIs<AuthFailure.Local>(assertIs<AccessoryAction.Failed>(ack.single()).failure).error)
+        assertEquals(1, failing.commits)
+        // 确认只认一次，再来的 ACK 不再重复写库。
+        assertEquals(emptyList(), car.onMessage("{\"message\":18,\"payload\":{}}"))
+        assertEquals(1, failing.commits)
     }
 
     @Test

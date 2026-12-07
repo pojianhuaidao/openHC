@@ -95,7 +95,11 @@ class KotlinAccessoryAuthenticator(
 
     @Throws(MalformedMessageException::class)
     override fun onMessage(message: String): List<AccessoryAction> {
-        if (isFinished) return emptyList()
+        if (isFinished) {
+            // 交换阶段（EXCHANGE_REQUEST）结束就已经出了成功结果，手机在这之后才发 ACK 补一句确认，
+            // 随后才关闭认证子通道。这条 ACK 仍要认：配对记录就是靠它和「关闭通道」两种确认之一落库的。
+            return confirmPairingIfAck(message)
+        }
         val root: JsonObject
         val code: Int
         try {
@@ -299,7 +303,8 @@ class KotlinAccessoryAuthenticator(
         is Parsed.StsEnd -> sts!!.endResponse(parsed.request).also {
             sessionKey = sts!!.serviceKey.copyOf()
             // 手机回了 ACK（AUTH_ACK）：这就是它对本次配对的确认，配对记录在这里落库。
-            if (pendingPairing != null) confirmPairing()
+            // 写不进去就按本次没配对处理并回错误通知，别让手机以为配对成功。
+            if (pendingPairing != null && !confirmPairing()) throw HcFailure(HcError.SAVE_LTPK_FAILED)
             // 免码回连也走这条：顺手记一下这台手机的最后连接时间（失败不影响认证）。
             runCatching { trustStore.noteConnected(serviceId, peerId) }
         }
@@ -346,6 +351,18 @@ class KotlinAccessoryAuthenticator(
             // 写不进去：本次按没配对处理，手机下次来还是走输码配对。
             false
         }
+    }
+
+    /**
+     * 会话已经结束（交换阶段就出了成功结果）之后再来的 ACK：只当配对确认用，不回包。
+     * 消息不合规、或本来就没有待确认的配对，都当没这条 ACK，不影响已经发出去的会话密钥。
+     */
+    private fun confirmPairingIfAck(message: String): List<AccessoryAction> {
+        if (pendingPairing == null) return emptyList()
+        val code = runCatching { parseJsonObject(message, "认证消息")["message"].strictInt() }.getOrNull()
+        if (code != HiChainCode.AUTH_ACK_REQUEST) return emptyList()
+        // 写不进去：配对记录不落地，报本地错误让上层提示重配。
+        return if (confirmPairing()) emptyList() else listOf(AccessoryAction.Failed(AuthFailure.Local(HcError.SAVE_LTPK_FAILED)))
     }
 
     private fun setResult(receivedCode: Int, actions: MutableList<AccessoryAction>) {

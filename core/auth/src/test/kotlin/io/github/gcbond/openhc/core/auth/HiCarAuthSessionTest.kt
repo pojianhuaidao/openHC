@@ -52,6 +52,8 @@ class HiCarAuthSessionTest {
         s.feed(bytes(handshake(true)))
         for (m in Vectors.phoneMessages("pair")) s.feed(bytes(phoneEnvelope(3, m)))
         assertTrue(s.isFinished)
+        // 配对记录等手机侧确认：这里模拟手机关掉认证子通道。
+        s.onConnectionClosed()
         return store
     }
 

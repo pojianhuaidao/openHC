@@ -72,6 +72,8 @@ class WirelessHandshakeTest {
         pairing.feed(bytes(handshake(hasPin = true, usb = false)))
         for (m in Vectors.phoneMessages("pair")) pairing.feed(bytes(phoneEnvelope(3, m)))
         assertTrue(pairing.isFinished)
+        // 配对记录等手机侧确认才落库：这里模拟手机关闭认证子通道。
+        pairing.onConnectionClosed()
 
         val s = wirelessSession(store, Vectors.string(Vectors.scenario("sts"), "carSeed"))
         val first = s.feed(bytes(handshake(hasPin = false, usb = false)))

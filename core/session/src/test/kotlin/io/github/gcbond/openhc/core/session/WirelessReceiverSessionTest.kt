@@ -216,13 +216,13 @@ class WirelessReceiverSessionTest {
         )
         assertEquals(WirelessSynthetic.PIN, d.layers.authPin)
         assertEquals(
-            listOf("rfcomm-write BLUETOOTH_AUTH hello-reply", "event AuthStarted(PIN_PAIRING)"),
+            listOf("rfcomm-write BLUETOOTH_AUTH hello-reply", "event AuthStarted(PIN_PAIRING, peer=peer)"),
             d.btData(WirelessChannel.BLUETOOTH_AUTH, "hello"),
         )
         assertNull(d.network)
         // 认证通过：这时才开热点（名称、密码、频率都由系统定）。
         assertEquals(
-            listOf("rfcomm-write BLUETOOTH_AUTH done-reply", "event Authenticated(PIN_PAIRING)", "wifi-start"),
+            listOf("rfcomm-write BLUETOOTH_AUTH done-reply", "event Authenticated(PIN_PAIRING, peer=peer)", "wifi-start"),
             d.btData(WirelessChannel.BLUETOOTH_AUTH, "done"),
         )
         // 热点在手机发协商请求之前开好：只出事件。
@@ -778,11 +778,11 @@ class WirelessReceiverSessionTest {
         assertEquals(emptyList(), d.btConnected(WirelessChannel.BLUETOOTH_AUTH))
         assertTrue("auth.create" in d.layers.calls)
         assertEquals(
-            listOf("rfcomm-write BLUETOOTH_AUTH hello-reply", "event AuthStarted(TRUSTED_RECONNECT)"),
+            listOf("rfcomm-write BLUETOOTH_AUTH hello-reply", "event AuthStarted(TRUSTED_RECONNECT, peer=peer)"),
             d.btData(WirelessChannel.BLUETOOTH_AUTH, "hello-trusted"),
         )
         assertEquals(
-            listOf("rfcomm-write BLUETOOTH_AUTH done-reply", "event Authenticated(TRUSTED_RECONNECT)", "wifi-start"),
+            listOf("rfcomm-write BLUETOOTH_AUTH done-reply", "event Authenticated(TRUSTED_RECONNECT, peer=peer)", "wifi-start"),
             d.btData(WirelessChannel.BLUETOOTH_AUTH, "done-trusted"),
         )
         // 之后与手机连上来时相同。
@@ -822,7 +822,7 @@ class WirelessReceiverSessionTest {
         assertEquals(listOf("rfcomm-close BLUETOOTH_AUTH.listener"), d.btAccepted(WirelessChannel.BLUETOOTH_AUTH))
         d.btData(WirelessChannel.BLUETOOTH_AUTH, "hello-trusted")
         assertEquals(
-            listOf("rfcomm-write BLUETOOTH_AUTH done-reply", "event Authenticated(TRUSTED_RECONNECT)", "wifi-start"),
+            listOf("rfcomm-write BLUETOOTH_AUTH done-reply", "event Authenticated(TRUSTED_RECONNECT, peer=peer)", "wifi-start"),
             d.btData(WirelessChannel.BLUETOOTH_AUTH, "done-trusted"),
         )
         // 等确认的时限已经撤掉（热点开好，免得建网超时混进来）。
