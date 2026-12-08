@@ -16,8 +16,11 @@ class PeerRecord(
     val address: String? = null,
     /** 最后连上的时间（毫秒）；没见过就是 0。 */
     val lastConnectedAt: Long = 0L,
+    /** 手机拒过免码回连（`Peer(17)`）：这台设备要先重新配对，界面显示成「需要重新配对」。 */
+    val reconnectPending: Boolean = false,
 ) {
-    override fun toString(): String = "PeerRecord(${authId.take(8)}…, 名称=${name ?: "无"}, 地址=${address ?: "无"})"
+    override fun toString(): String = "PeerRecord(${authId.take(8)}…, 名称=${name ?: "无"}, 地址=${address ?: "无"}" +
+        (if (reconnectPending) ", 待重配" else "") + ")"
 }
 
 /**

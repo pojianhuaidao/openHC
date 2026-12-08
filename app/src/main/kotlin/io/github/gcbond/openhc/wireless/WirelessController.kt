@@ -23,6 +23,7 @@ import io.github.gcbond.openhc.connection.DeviceInfo
 import io.github.gcbond.openhc.connection.DisplayPlan
 import io.github.gcbond.openhc.connection.VideoClarity
 import io.github.gcbond.openhc.connection.withClarity
+import io.github.gcbond.openhc.core.auth.AuthFailure
 import io.github.gcbond.openhc.core.common.identity.HostIdentity
 import io.github.gcbond.openhc.core.hisight.AccessUnit
 import io.github.gcbond.openhc.core.hisight.AccessUnitSink
@@ -218,6 +219,21 @@ class WirelessController(
     /** 最近一次无线停下是不是用户点了停止（给「退出后恢复车机 WiFi」）。 */
     private var lastEndByUser = false
 
+    /** 用户点过「退出应用」（见 [shutdown]）：后台入口一律不再邀请手机，点「开始连接」「新增」才清。 */
+    private var exitedByUser = false
+
+    /** 车机休眠的来由：非 null 表示已停播（对外广播、自动重试都停了），亮屏或重新上电才恢复。 */
+    private var sleeping: String? = null
+
+    /** 屏幕/供电的监听：退出应用时注销，别留着。 */
+    private var sleepSignals: SleepSignals? = null
+
+    /** 屏幕黑着又没手机连着时的停播倒计时。 */
+    private var idleSleepWatch: Runnable? = null
+
+    /** 最近一次收到的屏幕与供电状态。 */
+    private var sleepState: SleepState = SleepState(screenOn = true, powered = null)
+
     /** 广播序列号：进程起来时随机取初值，每发布一次加 1。 */
     private var beaconSequence = SecureRandom().nextInt(SEQUENCE_RANGE)
 
@@ -238,6 +254,25 @@ class WirelessController(
         }
         // 清单里「手机蓝牙连上」的入口按设置启停（安装后第一次启动、设置在别处被改过时对齐）。
         handler.post { syncBluetoothReceiver() }
+
+        // 上次是不是点「退出应用」走的：宏普达车机退出是休眠，进程被系统留下或重启界面后不能又对手机发出邀请。
+        exitedByUser = wirelessPrefs.userExited
+        if (exitedByUser) Log.i(TAG, "上次是点「退出应用」走的：这次启动不主动邀请手机，点「开始连接」才连")
+
+        // 屏幕亮灭、外部供电断开：熄火锁车后停播兜底（见 [onSleepSignals]）。
+        sleepState = SleepSignals.current(app)
+        Log.i(
+            TAG,
+            "启动时屏幕${if (sleepState.screenOn) "亮" else "黑"}，外部供电" +
+                when (sleepState.powered) {
+                    true -> "有"
+                    false -> "断了"
+                    null -> "读不到"
+                },
+        )
+        val signals = SleepSignals(app, ::onSleepSignals)
+        sleepSignals = signals
+        signals.start()
     }
 
     /** 发触摸用，主线程读。 */
@@ -255,9 +290,42 @@ class WirelessController(
      */
     fun start() = post {
         if (attempt != null) return@post
+        // 用户自己点了开始：之前点过「退出应用」的禁令当场作废（这个问题只用用户明确的动作来解）。
+        clearUserExited("用户点了「开始连接」")
+        // 休眠状态同理：用户亲手点了，就当车机在用（屏幕多半已亮，屏幕信号自己会再纠正）。
+        clearSleeping("用户点了「开始连接」")
+        // 退出时注销过监听：用户又动手了，重新挂上（不然灭屏再没人管）。
+        ensureSleepSignals()
         cancelAutoRetry()
         // 「开始」只是等手机来，配对方式按默认走：本机记着设备时首页只摆二维码。
         begin(Kind.MANUAL, dial = manualDialTarget())
+    }
+
+    /** 用户自己点过来连（开始/新增/调试回连）：撤掉「退出应用」的禁令并让蓝牙入口重新生效。 */
+    private fun clearUserExited(why: String) {
+        if (!exitedByUser && !wirelessPrefs.userExited) return
+        exitedByUser = false
+        wirelessPrefs.userExited = false
+        Log.i(TAG, "撤掉退出后的禁令（$why）：可以再邀请手机")
+        syncBluetoothReceiver()
+    }
+
+    /** 用户自己动手了：撤掉休眠停播状态（灭屏/断电信号再来的话会重新进休眠）。 */
+    private fun clearSleeping(why: String) {
+        cancelIdleSleepWatch()
+        val reason = sleeping ?: return
+        sleeping = null
+        Log.i(TAG, "车机不再算休眠（$why，之前是：$reason）：可以再邀请手机")
+        syncBluetoothReceiver()
+    }
+
+    /** 退出时注销过休眠监听：用户又动手了就把监听挂回来。 */
+    private fun ensureSleepSignals() {
+        if (sleepSignals != null) return
+        sleepState = SleepSignals.current(app)
+        val signals = SleepSignals(app, ::onSleepSignals)
+        sleepSignals = signals
+        signals.start()
     }
 
     /**
@@ -266,6 +334,8 @@ class WirelessController(
      * 配对完成后界面回到默认态（见 [WirelessUiState.pairMode]）。
      */
     fun requestManualAdd() = post {
+        clearUserExited("设置里点了「新增」")
+        clearSleeping("设置里点了「新增」")
         manualAddRequested = true
         val current = attempt
         if (current == null) {
@@ -305,8 +375,20 @@ class WirelessController(
         teardown(current)
     }
 
-    /** 界面回到前台（含开机自动打开）：「自动连接手机」开着就拨最近连成功的那台（一次蓝牙连接只拨一次）。 */
+    /**
+     * 界面回到前台（含开机自动打开）：「自动连接手机」开着就拨最近连成功的那台（一次蓝牙连接只拨一次）。
+     * 点过「退出应用」时这条路不算数：宏普达车机休眠后系统会把界面拉起来，锁车后不能又对手机发出连接邀请。
+     */
     fun onAppForeground() = post {
+        if (exitedByUser) {
+            Log.i(TAG, "点过「退出应用」：界面回来也不拨手机、不重开热点（要连请点「开始连接」）")
+            refreshIdleStatus("界面回到前台（已退出应用）")
+            return@post
+        }
+        if (sleeping != null) {
+            Log.i(TAG, "车机在休眠（$sleeping）：界面回来先不停播，等亮屏或重新上电再恢复")
+            return@post
+        }
         dialFromUi("界面回到前台")
         // 在后台申请热点会被系统拒绝：回到前台时补一次（已经开着或在申请时什么都不做）。
         if (hotspotStandby) warmHotspot()
@@ -317,6 +399,12 @@ class WirelessController(
      * 记在 [WirelessUiState.autoHold]，开机那边据此决定待命（等手机蓝牙连上时系统把本应用叫起来）还是改为打开界面。
      */
     fun onSilentBoot() = post {
+        if (exitedByUser) {
+            Log.i(TAG, "点过「退出应用」：开机静默连接也不邀请手机，等用户自己打开界面点开始")
+            setAutoHold(AutoHold.USER_EXITED)
+            releaseForeground()
+            return@post
+        }
         refreshIdleStatus("开机静默连接")
     }
 
@@ -403,6 +491,11 @@ class WirelessController(
      * 断开清掉「这次蓝牙连接里拨过」。
      */
     fun onPhoneBluetooth(connected: Boolean, address: String) = post {
+        // 退出应用、车机休眠：后台入口不邀请手机（熄火锁车后不能再让手机收到「要连 HiCar」）。
+        if (exitedByUser || sleeping != null) {
+            if (connected) Log.i(TAG, "手机 ${MacText.mask(address)} 蓝牙连上了，但已退出应用/在休眠：不拨（点「开始连接」才连）")
+            return@post
+        }
         if (!BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly)) return@post
         if (connected) onPhoneBluetoothConnected(address) else onPhoneBluetoothDisconnected(address)
     }
@@ -448,8 +541,9 @@ class WirelessController(
             val ok = store.forgetDevice(peerAuthId)
             if (ok) {
                 (attempt?.config?.trustStore as? FileTrustStore)?.forgetDevice(peerAuthId)
-                // 首页「记着几台手机」跟着改：删掉最后一台时二维码旁边要重新给出连接码。
-                apply(WirelessSignal.RememberedPeersChanged(store.peerCount))
+                // 首页「记着几台手机」跟着改：删掉最后一台可信手机时二维码旁边要重新给出连接码。
+                // 口径用 trustedPeerCount（可信且不在待重配），和首页只显二维码的判定是同一个数。
+                apply(WirelessSignal.RememberedPeersChanged(store.trustedPeerCount))
             }
             ok
         } catch (e: IOException) {
@@ -521,6 +615,137 @@ class WirelessController(
         teardown(current)
     }
 
+    // ---------------------------------------------------------------- 退出与休眠
+
+    /**
+     * 退出应用：完整收尾。宏普达这类车机「休眠」不是关机——熄火锁车后系统照样跑、还会把进程和界面拉起来，
+     * 所以退出不能只清界面：广播、蓝牙入口、定时重试、休眠监听、前台服务全停，并把「用户退出了」记到磁盘
+     * （[WirelessPreferences.userExited]），下次醒来自动恢复也不邀请手机。
+     */
+    fun shutdown(onDone: (() -> Unit)? = null) {
+        handler.post {
+            doShutdown()
+            syncHotspotStandby()
+            onDone?.invoke()
+        }
+    }
+
+    private fun doShutdown() {
+        exitedByUser = true
+        wirelessPrefs.userExited = true
+        userStopped = true
+        Log.i(TAG, "退出应用：停广播、停蓝牙入口、停定时重试、注销休眠监听；之后只在用户点「开始连接」时才邀请手机")
+        cancelAutoRetry()
+        cancelIdleSleepWatch()
+        sleepSignals?.let { signals ->
+            try {
+                signals.stop()
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "注销休眠监听失败：${e.message}")
+            }
+        }
+        sleepSignals = null
+        syncBluetoothReceiver()
+        val current = attempt
+        if (current != null) {
+            apply(WirelessSignal.StopRequested)
+            current.stopReason = StopReason.USER
+            current.causes.onUserStop()
+            teardown(current)
+        }
+        releaseForeground()
+        refreshIdleStatus("退出应用")
+    }
+
+    /**
+     * 屏幕亮灭 / 外部供电（ACC）变化。熄火锁车时先断供电、再灭屏，醒来时先来电、再亮屏：
+     * 灭屏或断电任一条都算「车机不在用」——停播、断连接、不再邀请手机；只有亮屏且外部供电恢复才回到等待。
+     */
+    private fun onSleepSignals(state: SleepState) = post {
+        val previous = sleepState
+        sleepState = state
+        if (previous != state) {
+            Log.i(TAG, "车机状态：屏幕${if (state.screenOn) "亮" else "灭"}、外部供电${if (state.powered == false) "断了" else "正常"}")
+        }
+        if (state.asleep) {
+            enterSleep(if (state.screenOn) "外部供电断了（熄火/锁车）" else "屏幕灭了")
+            // 灭屏之后还没手机连上来：再挂一层超时兜底，防止只剩「几乎不停的小广播」。
+            scheduleIdleSleepWatch()
+        } else {
+            cancelIdleSleepWatch()
+            wakeUp("屏幕亮着、外部供电正常")
+        }
+    }
+
+    /**
+     * 进休眠：停对外广播、停握手应答（结束这次连接）、停定时重试，并注销「手机蓝牙连上」入口。
+     * 不动用户设置——醒来按「启动与连接」里既有的开关自己恢复（[wakeUp]）。
+     */
+    private fun enterSleep(reason: String) {
+        if (sleeping != null) return
+        sleeping = reason
+        Log.i(TAG, "车机休眠（$reason）：停止对外广播与连接尝试，不再向手机弹「要连 HiCar」")
+        cancelAutoRetry()
+        val current = attempt
+        if (current != null) {
+            apply(WirelessSignal.StopRequested)
+            current.stopReason = StopReason.SLEEP
+            current.causes.onUserStop()
+            teardown(current)
+        }
+        syncBluetoothReceiver()
+        releaseForeground()
+        syncHotspotStandby()
+        refreshIdleStatus("车机休眠（$reason）")
+    }
+
+    /** 醒来：用户没退出、界面在前台、设置还开着才回到「拨最近那台」；不自行开热点（真要开等连上手机的控制通道）。 */
+    private fun wakeUp(reason: String) {
+        cancelIdleSleepWatch()
+        val before = sleeping ?: return
+        sleeping = null
+        Log.i(TAG, "车机不再休眠（$reason，之前是：$before）")
+        syncBluetoothReceiver()
+        if (exitedByUser) {
+            Log.i(TAG, "点过「退出应用」：醒来了也不邀请手机（要连请点「开始连接」）")
+            refreshIdleStatus("车机不再休眠，但已退出应用")
+            return
+        }
+        if (!uiVisible()) {
+            Log.i(TAG, "界面不在前台：醒来先不拨手机，界面回到前台再按设置拨")
+            refreshIdleStatus("车机不再休眠（$reason）")
+            return
+        }
+        dialFromUi("车机不再休眠（$reason）")
+    }
+
+    /**
+     * 黑屏兜底：屏幕灭着、一直没有手机连上来，超过设置里「黑屏停播」的分钟数就当场停掉广播与重试
+     * （有的车机不广播断电，只看灭屏那一下收不干净）。[WirelessPreferences.sleepStopMinutes] 为 0 表示不启用。
+     */
+    private fun scheduleIdleSleepWatch() {
+        cancelIdleSleepWatch()
+        val minutes = wirelessPrefs.sleepStopMinutes
+        if (minutes <= 0) return
+        val watch = Runnable {
+            idleSleepWatch = null
+            post {
+                val current = attempt ?: return@post
+                if (current.phoneSeen) return@post
+                if (sleepState.screenOn) return@post
+                enterSleep("黑屏 $minutes 分钟、一直没有手机连上来")
+            }
+        }
+        idleSleepWatch = watch
+        mainHandler.postDelayed(watch, minutes * 60_000L)
+        Log.i(TAG, "黑屏兜底：$minutes 分钟没有手机连上来就停播")
+    }
+
+    private fun cancelIdleSleepWatch() {
+        idleSleepWatch?.let { mainHandler.removeCallbacks(it) }
+        idleSleepWatch = null
+    }
+
     // ---------------------------------------------------------------- 开始
 
     /**
@@ -534,6 +759,11 @@ class WirelessController(
         dial: ReconnectTarget? = null,
     ) {
         if (attempt != null) return
+        // 退出应用、车机休眠：后台任何入口都不再开新播放/新广播（熄火锁车后手机不该再收到邀请）。
+        if (exitedByUser || sleeping != null) {
+            Log.i(TAG, "已退出应用/车机在休眠：不开始新连接（要连请用户点「开始连接」）")
+            return
+        }
         userStopped = false
         // 熄火不一定结束进程：之前暂停的车机 WiFi 扫描没恢复成的，每次开始无线连接时补一次。
         scanPause?.recover("开始无线连接")
@@ -644,7 +874,7 @@ class WirelessController(
             "第 ${current.id} 次无线连接（${when (kind) { Kind.AUTO -> "等已配对的手机回连"; Kind.RECONNECT -> "车机主动回连"; Kind.MANUAL -> "用户开始" }}）：" +
                 "蓝牙地址来源 ${bluetooth.source}，deviceId ${config.deviceId.take(4)}…，" +
                 "画布 ${display.width}x${display.height}@${display.fps} dpi ${display.dpi}（界面大小 ${settings.uiScalePercent}%），系统 ${Build.VERSION.SDK_INT}，$wifi，" +
-                "已配对手机 ${trustStore.peerCount} 台，声音 ${audio ?: "关"}，手机加入的网络 WiFi 直连组，" +
+                "已配对手机 ${trustStore.peerCount} 台（其中可信免码 ${trustStore.trustedPeerCount} 台），声音 ${audio ?: "关"}，手机加入的网络 WiFi 直连组，" +
                 "广播 ${beacon?.let { "开（重新发布 ${it.republishMillis / 1000} 秒，GATT ${if (it.gatt) "开" else "关"}${if (it.declareRandomAddress) "，声明随机地址" else ""}）" } ?: "不发"}" +
                 (dial?.let { "，同时车机拨手机（${MacText.mask(it.address)}）" } ?: ""),
         )
@@ -652,16 +882,22 @@ class WirelessController(
         // 无线方式写进日志：诊断时不用再猜是热点还是直连组（设置值与本次实际走的网络一起记）。
         Log.i(TAG, "第 ${current.id} 次无线连接的无线方式：WiFi 直连组（车机自带热点备选已删）")
         setAutoHold(null)
+        // 记着的手机全在「待重配」里（都拒过免码回连）：这次别再净拨免密，直接按新手机处理，摆出二维码 + 连接码。
+        val pendingOnly = trustStore.peerCount > 0 && trustStore.trustedPeerCount == 0
+        if (pendingOnly) {
+            Log.i(TAG, "第 ${current.id} 次无线连接：记着的 ${trustStore.peerCount} 台手机都在待重配，本次直接给二维码 + 连接码")
+        }
         apply(
             WirelessSignal.AttemptStarted(
                 current.id,
                 addressMismatch,
                 autoReconnect = kind == Kind.AUTO,
                 direct = directGroup,
-                // 只有设置里点了「新增」这一次强制双显；其余情况按默认（记着设备就只给二维码）。
-                pairMode = if (manualAddRequested) PairMode.MANUAL_ADD else PairMode.AUTO,
-                // 一台都没记着时界面必须给出连接码，新手机第一次来才有码输。
-                rememberedPeers = trustStore.peerCount,
+                // 设置里点了「新增」、或者记着的手机全待重配时强制双显；其余情况按默认（有可信设备就只给二维码）。
+                pairMode = if (manualAddRequested || pendingOnly) PairMode.MANUAL_ADD else PairMode.AUTO,
+                // 台数按「可信且不在待重配」算：全是待重配设备时这里就是 0，界面必须给二维码 + 连接码，
+                // 不能出现「设置里列着手机、首页却只摆二维码不给码」。
+                rememberedPeers = trustStore.trustedPeerCount,
             ),
         )
         manualAddRequested = false
@@ -738,6 +974,9 @@ class WirelessController(
         lastWiredActive = wiredActive()
         var hold = ReconnectPolicy.hold(reconnectConditions())
         if (hold == AutoHold.READY && userStopped) hold = AutoHold.PAUSED_BY_USER
+        // 退出应用、车机休眠优先于其他说明：这两种情况下后台一律不发邀请，界面要说清为什么不动。
+        if (hold == AutoHold.READY && exitedByUser) hold = AutoHold.USER_EXITED
+        if (hold == AutoHold.READY && sleeping != null) hold = AutoHold.SLEEPING
         if (hold != state.value.autoHold) Log.i(TAG, "自动连接手机（$why）：$hold")
         setAutoHold(hold)
         releaseForeground()
@@ -749,6 +988,10 @@ class WirelessController(
      */
     private fun dialFromUi(why: String) {
         refreshIdleStatus(why)
+        if (exitedByUser || sleeping != null) {
+            Log.i(TAG, "已退出应用/车机在休眠：不拨手机（$why）")
+            return
+        }
         if (attempt != null || waitingForUi || !wirelessPrefs.connectOnBluetooth || wirelessPrefs.wiredOnly) return
         if (userStopped) {
             Log.i(TAG, "点过停止，回到界面不自动拨；手机蓝牙重新连上车机时再拨（$why）")
@@ -793,6 +1036,10 @@ class WirelessController(
      * 真的拨出去了同样计入冷却和这次蓝牙连接（[ReconnectTriggers.commitDial]，在 [begin] 里记）。
      */
     fun reconnectPhone(address: String, why: String) = post {
+        // 调试入口是用户自己点的：撤掉退出/休眠的禁令，否则「回连」按下去没反应。
+        clearUserExited("调试入口回连")
+        clearSleeping("调试入口回连")
+        ensureSleepSignals()
         beginReconnect(address, why, preemptWired = true)
     }
 
@@ -919,9 +1166,11 @@ class WirelessController(
         null
     }
 
-    /** 清单里「手机蓝牙连上」的入口：开关开着、没开只用数据线连接时启用。 */
+    /** 清单里「手机蓝牙连上」的入口：开关开着、没开只用数据线连接时启用。退出应用或车机休眠时一律不启用。 */
     private fun syncBluetoothReceiver() {
-        BluetoothConnectionReceiver.sync(app, BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly))
+        val listen = !exitedByUser && sleeping == null &&
+            BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly)
+        BluetoothConnectionReceiver.sync(app, listen)
     }
 
     /**
@@ -1014,6 +1263,9 @@ class WirelessController(
 
         /** 前台服务起不来或被系统结束：等界面回到前台再试。 */
         SERVICE_GONE,
+
+        /** 车机休眠（熄火断电、黑屏过久）：停播、不再邀请手机。 */
+        SLEEP,
     }
 
     private inner class Attempt(
@@ -1204,6 +1456,8 @@ class WirelessController(
                     current.phoneSeen = true
                     current.phoneAddress = event.address
                     current.beacon?.stop("手机经蓝牙连上了")
+                    // 手机真连上来了：黑屏兜底不能再停这一次连接。
+                    cancelIdleSleepWatch()
                 }
                 is WirelessEvent.Ended -> current.beacon?.stop("连接结束")
                 else -> Unit
@@ -1230,8 +1484,8 @@ class WirelessController(
         if (peerAuthId.isNullOrEmpty()) return
         val store = current.config.trustStore as? FileTrustStore ?: return
         store.recordConnected(peerAuthId, current.phoneAddress)
-        // 多了一台记着的手机：首页据此只出二维码，设置页的「已连接设备」跟着刷新。
-        apply(WirelessSignal.RememberedPeersChanged(store.peerCount))
+        // 多了一台记着的手机：首页据此只出二维码，设置页的「已连接设备」跟着刷新（口径=可信且不在待重配）。
+        apply(WirelessSignal.RememberedPeersChanged(store.trustedPeerCount))
     }
 
     private fun onSessionEvent(current: Attempt, event: SessionEvent) {
@@ -1378,6 +1632,12 @@ class WirelessController(
             Log.i(TAG, "无线连接结束，让有线回到等插线（之前为无线让出来的）")
             resumeWiredWaiting()
         }
+        if (current.stopReason == StopReason.SLEEP) {
+            // 车机睡着了才断的：不再按设置自动重试，也不再留前台服务（等亮屏/上电由 [wakeUp] 按设置恢复）。
+            setAutoHold(AutoHold.SLEEPING)
+            releaseForeground()
+            return
+        }
         if (current.stopReason == StopReason.SERVICE_GONE) {
             setAutoHold(AutoHold.FOREGROUND_UNAVAILABLE)
             releaseForeground()
@@ -1389,6 +1649,15 @@ class WirelessController(
             !wirelessPrefs.wiredOnly && !wiredActive()
         ) {
             Log.i(TAG, "车机拨通了手机但没连成（$reason），改为只等扫码")
+            begin(Kind.MANUAL)
+            if (attempt != null) return
+        }
+        // 手机按旧记录免码回连、本机已把它标成待重配（Peer(17) 那一类）：别再自动免密重试，
+        // 那只会让手机在「连接失败 / 未信任」上原地打转。直接切回可扫码 + 可输码等它重配。
+        if (reason is WirelessEndReason.AuthFailed && reason.failure == AuthFailure.NotTrusted &&
+            current.stopReason == null && !wirelessPrefs.wiredOnly && !wiredActive()
+        ) {
+            Log.i(TAG, "手机按旧记录免码回连被拒（未信任），改为等扫码/输码，不再自动免密重试")
             begin(Kind.MANUAL)
             if (attempt != null) return
         }

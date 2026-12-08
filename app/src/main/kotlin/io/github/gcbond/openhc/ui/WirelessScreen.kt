@@ -70,12 +70,13 @@ internal fun ColumnScope.WirelessScanContent(
     cable: Boolean = false,
 ) {
     val compact = LocalCompact.current
-    // 连接码什么时候摆出来：用户点了「新增」（MANUAL_ADD）、本机一台设备都没记着（新手机得有码输），
-    // 或者车主自己点了下面的「手机提示输码？点这里显示配对码」。其余情况只给二维码——老手机自己带码回来。
+    // 连接码什么时候摆出来：手机明确要了码（pinRequired，认证已进 PIN_PAIRING）、用户点了「新增」（MANUAL_ADD）、
+    // 本机一台可信设备都没记着（新手机得有码输），或者车主自己点了下面的「手机提示输码？点这里显示配对码」。
+    // 其余情况只给二维码——老手机自己带码回来。
     var revealed by rememberSaveable(state.attempt) { mutableStateOf(false) }
-    val showPin = state.pairMode == PairMode.MANUAL_ADD || state.rememberedPeers == 0 || revealed
+    val showPin = state.pinRequired || state.pairMode == PairMode.MANUAL_ADD || state.rememberedPeers == 0 || revealed
     val pin = if (showPin) state.pinCode else null
-    // 只给二维码时留个兜底入口：手机那边没有记录、提示要输码时才点得出来。
+    // 只给二维码时留个兜底入口（手机那边没记录、提示要输码时才点得出来）：要码时显示成明确的按钮，不再是淡淡一行小字。
     val onReveal: (() -> Unit)? = if (!showPin && state.pinCode != null) ({ revealed = true }) else null
     if (wide && fillHeight) {
         Row(
@@ -186,13 +187,19 @@ private fun QrAndPin(qr: String, pin: String?, size: QrPinSize, onRevealPin: (()
         }
         if (pin == null && onRevealPin != null) {
             // 只摆二维码时别让界面「无码可用」：手机提示要输码时在这儿点出来。
+            // 做成带边框的按钮（不是一行淡淡的小字），车主在车上扫一眼就能找到。
             Spacer(Modifier.height(size.pinTop.coerceAtLeast(8f).dp))
             Text(
                 stringResource(R.string.home_pin_reveal),
                 style = UiType.hint,
                 color = Palette.Accent,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.clickable(onClick = onRevealPin),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .border(2.dp, Palette.Accent, RoundedCornerShape(10.dp))
+                    .background(Palette.Accent.copy(alpha = 0.12f))
+                    .clickable(onClick = onRevealPin)
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
             )
         }
         Spacer(Modifier.height(QrPinLayout.QR_MARGIN.dp))

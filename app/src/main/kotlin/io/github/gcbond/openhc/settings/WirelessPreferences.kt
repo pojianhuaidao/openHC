@@ -163,12 +163,33 @@ class WirelessPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_GATT, true)
         set(value) = prefs.edit { putBoolean(KEY_GATT, value) }
 
+    /**
+     * 用户点过「退出应用」：此后所有后台入口（界面自动扫码、手机蓝牙连上、开机静默连接、回到前台）都不再主动邀请手机，
+     * 直到用户自己点「开始」或在设置里点「新增」。宏普达车机退出是休眠、进程被杀后系统又会把界面拉起来，
+     * 只靠内存标记挡不住「锁车后手机还在收到 HiCar 连接邀请」。
+     */
+    var userExited: Boolean
+        get() = prefs.getBoolean(KEY_USER_EXITED, false)
+        set(value) = prefs.edit { putBoolean(KEY_USER_EXITED, value) }
+
+    /**
+     * 屏幕黑着、又没有手机连着，超过这么多分钟就自动停广播与重试（0 = 不停）。默认 [DEFAULT_SLEEP_STOP_MINUTES]：
+     * 保守值，够车主下车锁车用，又不会在服务区临时熄火时把自动回连关掉。
+     */
+    var sleepStopMinutes: Int
+        get() = prefs.getInt(KEY_SLEEP_STOP_MINUTES, DEFAULT_SLEEP_STOP_MINUTES).coerceIn(0, MAX_SLEEP_STOP_MINUTES)
+        set(value) = prefs.edit { putInt(KEY_SLEEP_STOP_MINUTES, value.coerceIn(0, MAX_SLEEP_STOP_MINUTES)) }
+
     companion object {
         const val DEFAULT_REPUBLISH_SECONDS = 120
         const val MAX_REPUBLISH_SECONDS = 3600
 
         /** 设置页给的几个重新发布间隔（秒）。 */
         val REPUBLISH_CHOICES = intArrayOf(0, 30, 120, 600)
+
+        /** 屏幕黑着又没有手机连着，默认这么久之后自动停广播与重试（分钟）：保守值。 */
+        const val DEFAULT_SLEEP_STOP_MINUTES = 10
+        const val MAX_SLEEP_STOP_MINUTES = 120
 
         private const val FILE = "hicar-wireless"
         private const val KEY_WIRED_ONLY = "wired_only"
@@ -199,5 +220,11 @@ class WirelessPreferences(context: Context) {
         private const val KEY_REPUBLISH_SECONDS = "debug_beacon_republish_seconds"
         private const val KEY_RANDOM_ADDRESS = "debug_beacon_random_address"
         private const val KEY_GATT = "debug_beacon_gatt"
+
+        /** 用户点过退出应用（后台入口一律不再邀请手机）。 */
+        private const val KEY_USER_EXITED = "user_exited"
+
+        /** 屏幕黑着又没手机连着，多少分钟后自动停广播与重试。 */
+        private const val KEY_SLEEP_STOP_MINUTES = "sleep_stop_minutes"
     }
 }

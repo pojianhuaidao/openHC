@@ -38,13 +38,23 @@ class FileTrustStore private constructor(
      * 被标记成「待重配」的对端（authId 十六进制）：手机拒了免码回连（errorCode=17）之后，本机记录照旧留着，
      * 但它下次按免码回连来时按未信任处理，界面直接给二维码 + 配对码。
      *
-     * 只放内存不落盘：重启后再被拒一次就会重新标记，不影响最终结果。
+     * 落盘到与信任库同目录的 [PENDING_NAME]（一行一个十六进制 authId）：只放内存时重启就忘，
+     * 下次启动又会按「已信任」对这台手机免码回连，手机端照样报 `Peer(17)` 说不认识这台车。
      */
-    private val reconnectPending = linkedSetOf<String>()
+    private val pendingFile = File(file.absoluteFile.parentFile, PENDING_NAME)
+
+    private val reconnectPending = linkedSetOf<String>().apply { addAll(loadPending()) }
 
     /** 已配对的手机数（日志用）。 */
     val peerCount: Int
         @Synchronized get() = memory.snapshot().peers.size
+
+    /**
+     * 「可信且不在待重配」的设备台数。界面判定（首页只摆二维码、设置页「已连接设备」）一律用这个口径，
+     * 和认证层 `findPeer(...).takeIf { !isReconnectPending(...) }` 保持同一套标准。
+     */
+    val trustedPeerCount: Int
+        @Synchronized get() = memory.snapshot().peers.count { it.authId.toHex() !in reconnectPending }
 
     @Synchronized
     override fun findLocalIdentity(serviceId: ServiceId, authId: ByteArray): LocalIdentity? =
@@ -69,6 +79,8 @@ class FileTrustStore private constructor(
         if (!next.removePeer(serviceId, authId)) return false
         writeAtomically(file, TrustStoreCodec.encode(next.snapshot()))
         memory = next
+        // 记录都没了，待重配标记也不用再留着（否则文件里越积越多）。
+        if (reconnectPending.remove(authId.toHex())) persistPending()
         return true
     }
 
@@ -76,7 +88,7 @@ class FileTrustStore private constructor(
 
     @Synchronized
     override fun markReconnectPending(serviceId: ServiceId, authId: ByteArray) {
-        reconnectPending.add(authId.toHex())
+        if (reconnectPending.add(authId.toHex())) persistPending()
     }
 
     @Synchronized
@@ -85,15 +97,44 @@ class FileTrustStore private constructor(
 
     @Synchronized
     override fun clearReconnectPending(serviceId: ServiceId, authId: ByteArray) {
-        reconnectPending.remove(authId.toHex())
+        if (reconnectPending.remove(authId.toHex())) persistPending()
     }
 
     /** 认证跑通（免码回连或刚配好）：刷新「最后连接时间」。写不进去不影响连接，只是列表里的时间不动。 */
     @Synchronized
     override fun noteConnected(serviceId: ServiceId, authId: ByteArray) {
         val hex = authId.toHex()
-        reconnectPending.remove(hex)
+        if (reconnectPending.remove(hex)) persistPending()
         remember(hex)
+    }
+
+    // ---- 「待重配」标记的落盘 ----
+
+    /**
+     * 读 [pendingFile]：一行一个十六进制 authId，空行跳过。文件不存在、读不了、内容不像十六进制串时都当空集：
+     * 标记丢了最坏只是多试一次免码回连（手机拒了会再标一次），不该让设置页或开始连接整块起不来。
+     */
+    private fun loadPending(): List<String> {
+        val file = pendingFile
+        if (!file.isFile) return emptyList()
+        return try {
+            file.readLines(Charsets.UTF_8)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && it.length % 2 == 0 && it.all { c -> c.isDigit() || c in 'a'..'f' || c in 'A'..'F' } }
+                .map { it.lowercase() }
+        } catch (e: IOException) {
+            emptyList()
+        }
+    }
+
+    /** 原子写 [pendingFile]（复用 [writeAtomically]）。写不进去不抛：标记只在内存里生效，下次被拒会再标。 */
+    private fun persistPending() {
+        try {
+            val text = reconnectPending.joinToString(separator = "\n", postfix = "\n")
+            writeAtomically(pendingFile, text.toByteArray(Charsets.UTF_8))
+        } catch (e: IOException) {
+            // 忽略：内存里的标记仍然生效。
+        }
     }
 
     // ---- 「已连接设备」 ----
@@ -106,13 +147,24 @@ class FileTrustStore private constructor(
     fun devices(): List<PeerRecord> {
         val records = meta.all().associateBy { it.authId }
         return memory.snapshot().peers.map { peer ->
-            records[peer.authId.toHex()] ?: PeerRecord(peer.authId.toHex())
+            val hex = peer.authId.toHex()
+            val record = records[hex]
+            // 待重配的也列出来（用户要能看到并删掉），只是带上标记，界面显示成「需要重新配对」。
+            PeerRecord(
+                authId = hex,
+                name = record?.name,
+                address = record?.address,
+                lastConnectedAt = record?.lastConnectedAt ?: 0L,
+                reconnectPending = hex in reconnectPending,
+            )
         }.sortedByDescending { it.lastConnectedAt }
     }
 
     /** 某台设备连上了：记下名称/地址（拿不到就沿用旧的），设置页据此显示可读名称与最后连接时间。 */
     @Synchronized
     fun recordConnected(peerAuthId: String, address: String?, name: String? = null) {
+        // 入参是认证层带上的原始对端 id 文本（[TrustedPeer.authId] 的 ASCII 副本），要 hexOf 成库里的键；
+        // 而 [forgetDevice] 拿到的是已经 hex 过的键，两者不要混。
         remember(hexOf(peerAuthId), address, name)
     }
 
@@ -124,10 +176,12 @@ class FileTrustStore private constructor(
     @Synchronized
     @Throws(IOException::class)
     fun forgetDevice(peerAuthId: String): Boolean {
-        val hex = hexOf(peerAuthId)
+        // 这里的入参是 [devices] / [PeerRecord.authId] 给的十六进制串，不能再 hexOf 一次，
+        // 否则删掉的是一串并不存在的对端，设置页点「删除」永远失败、待重配设备删不掉。
+        val hex = peerAuthId.trim().lowercase()
         val peer = memory.snapshot().peers.firstOrNull { it.authId.toHex() == hex } ?: return false
         if (!removePeer(peer.serviceId, peer.authId)) return false
-        reconnectPending.remove(hex)
+        if (reconnectPending.remove(hex)) persistPending()
         meta.forget(hex)
         return true
     }
@@ -147,6 +201,10 @@ class FileTrustStore private constructor(
 
     companion object {
         const val FILE_NAME = "trust-store.bin"
+
+        /** 「待重配」标记文件：和信任库同目录，一行一个十六进制 authId（见 [reconnectPending]）。 */
+        const val PENDING_NAME = "reconnect-pending.txt"
+
         private const val TEMP_NAME = ".$FILE_NAME.tmp"
         private const val SET_ASIDE_PREFIX = "$FILE_NAME.bad-"
 

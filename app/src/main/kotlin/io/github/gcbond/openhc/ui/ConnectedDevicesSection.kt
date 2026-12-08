@@ -86,6 +86,10 @@ private fun DeviceRow(device: PeerRecord, onDelete: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 RowTitle(deviceName(device))
                 RowDescription(deviceSummary(device))
+                // 这台手机拒过免码回连（手机报 Peer(17)），得当新手机重配：留在列表里能删，但要标出来。
+                if (device.reconnectPending) {
+                    RowDescription(stringResource(R.string.settings_devices_needs_pairing), color = Palette.Warn)
+                }
             }
             Spacer(Modifier.width(16.dp))
             ActionButton(stringResource(R.string.settings_devices_delete), onClick = onDelete)

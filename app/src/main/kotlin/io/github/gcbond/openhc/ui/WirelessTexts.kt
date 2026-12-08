@@ -165,6 +165,8 @@ internal fun wirelessAutoHoldText(hold: AutoHold): String? = when (hold) {
     AutoHold.WIRED_ONLY -> stringResource(R.string.wireless_auto_hold_wired_only)
     AutoHold.DISABLED -> null
     AutoHold.PAUSED_BY_USER -> stringResource(R.string.wireless_auto_hold_paused)
+    AutoHold.USER_EXITED -> stringResource(R.string.wireless_auto_hold_user_exited)
+    AutoHold.SLEEPING -> stringResource(R.string.wireless_auto_hold_sleeping)
     AutoHold.WIRED_ACTIVE -> stringResource(R.string.wireless_auto_hold_wired)
     AutoHold.HOTSPOT_UNSUPPORTED -> stringResource(R.string.wireless_auto_hold_hotspot_unsupported)
     AutoHold.IDENTITY_MISSING -> stringResource(R.string.wireless_auto_hold_identity)

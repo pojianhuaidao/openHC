@@ -79,6 +79,14 @@
     -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!--
+        设置 → 关于 → 检查更新：下载好的新版本安装包要交给系统安装器装，安卓 8 起必须声明这个权限，
+        没有它包也照样保存，但点「安装」系统安装器起不来（实机上表现为点了没反应或直接闪退）。
+        声明了仍要车主在系统设置里允许「安装未知应用」，这里只保证有这个入口。
+    -->
+    <uses-permission
+        android:name="android.permission.REQUEST_INSTALL_PACKAGES"
+        tools:ignore="RequestInstallPackages" />
 
     <!-- 有线连接要车机支持 USB 主机模式；不支持的车机仍可安装，只是用不了有线。 -->
     <uses-feature

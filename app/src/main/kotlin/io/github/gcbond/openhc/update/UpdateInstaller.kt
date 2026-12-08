@@ -1,5 +1,6 @@
 package io.github.gcbond.openhc.update
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -64,8 +65,13 @@ internal object UpdateInstaller {
                 } catch (e: Exception) {
                     Log.w(TAG, "安装新版本失败", e)
                     Result.Failed(e.message ?: "调不起系统安装器")
+                } catch (e: OutOfMemoryError) {
+                    // 车机内存紧，边下边解出错也在这一层收口：能读的提示比进程直接崩掉强。
+                    Log.w(TAG, "内存不够，下载/安装新版本失败", e)
+                    Result.Failed("内存不够，装不了这个安装包")
                 }
-                Handler(Looper.getMainLooper()).post { onDone(result) }
+                // 回调里再出任何问题也不能把下载线程弄死，更不能让界面停在「下载中」。
+                Handler(Looper.getMainLooper()).post { runCatching { onDone(result) } }
             },
             "HiCar-UpdateDownload",
         ).start()
@@ -92,10 +98,37 @@ internal object UpdateInstaller {
     }
 
     private fun install(app: Context, file: File) {
-        val uri = FileProvider.getUriForFile(app, app.packageName + ".fileprovider", file)
+        if (!file.exists() || file.length() <= 0L) throw IOException("安装包不存在或者是空文件")
+        val authority = app.packageName + ".fileprovider"
+        // FileProvider 没配对、路径没在 file_paths 里声明，这里会抛 IllegalArgumentException；
+        // 原来它直接冲出去把下载线程弄死，界面只会看到一闪。包一层，换成能读的提示。
+        val uri = try {
+            FileProvider.getUriForFile(app, authority, file)
+        } catch (e: Exception) {
+            Log.w(TAG, "取安装包的 file:// 地址失败（FileProvider 授权）", e)
+            throw IOException("取不到安装包的文件地址（FileProvider 授权失败）", e)
+        }
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        app.startActivity(intent)
+        // 有的车机安装器只认 clipData 里带的 URI，光设 data 拿不到读权限，最后报「解析安装包出错」。
+        intent.clipData = ClipData.newRawUri("", uri)
+        val handler = try {
+            app.packageManager.resolveActivity(intent, 0)
+        } catch (e: Exception) {
+            Log.w(TAG, "查系统安装器失败", e)
+            null
+        }
+        if (handler == null) {
+            Log.w(TAG, "系统里没有可处理 APK 的安装器：$intent")
+            throw IOException("系统里没有可用的安装器（车机把安装器裁掉了？）")
+        }
+        Log.i(TAG, "调起系统安装器：$authority，安装包 " + file.length() + " 字节")
+        try {
+            app.startActivity(intent)
+        } catch (e: Exception) {
+            Log.w(TAG, "起不来系统安装器", e)
+            throw IOException("起不来系统安装器：" + (e.message ?: e.javaClass.simpleName), e)
+        }
     }
 }

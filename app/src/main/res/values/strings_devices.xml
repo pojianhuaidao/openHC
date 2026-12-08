@@ -10,5 +10,6 @@
     <string name="settings_devices_last">最后连接：%1$s</string>
     <string name="settings_devices_last_with_address">%1$s · %2$s</string>
     <string name="settings_devices_never">还没连过</string>
+    <string name="settings_devices_needs_pairing">需要重新配对：这台手机拒绝过免码回连，下次上车要重新扫码（首页会给二维码和连接码）。</string>
     <string name="settings_devices_delete_confirm">删除「%1$s」后，这台手机下次上车要重新扫码配对；车机自己的身份和其它手机都不受影响。确定删除？</string>
 </resources>

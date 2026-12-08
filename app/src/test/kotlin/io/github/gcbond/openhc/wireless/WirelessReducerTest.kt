@@ -81,7 +81,9 @@ class WirelessReducerTest {
 
         state = run(session(SessionEvent.Authenticated(AuthMode.PIN_PAIRING)), from = state)
         assertEquals(WirelessStep.NEGOTIATING_WIFI, state.step)
-        assertNull(state.pinCode)
+        // 认证刚过、手机还没真正入网：码继续摆着（手机那边可能刚好要车主再看一眼），等 [PhoneConnected] 才撤。
+        assertEquals("135790", state.pinCode, "手机要过码的状态不能因为认证通过就当场撤码")
+        assertTrue(state.pinRequired)
         // 热点开好不改这一步；协商完（热点早已开好）直接发网络信息。
         state = run(wireless(WirelessEvent.WifiNetworkReady(5745)), from = state)
         assertEquals(WirelessStep.NEGOTIATING_WIFI, state.step)

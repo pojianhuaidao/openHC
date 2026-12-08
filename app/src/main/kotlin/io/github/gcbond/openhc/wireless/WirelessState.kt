@@ -198,7 +198,14 @@ data class WirelessUiState(
     val pinCode: String? = null,
     /** 这一屏该怎么摆二维码和连接码（见 [PairMode]）。 */
     val pairMode: PairMode = PairMode.AUTO,
-    /** 本机记着的已连接设备台数：0 台时二维码和连接码都给，新手机第一次来才有码可用。 */
+    /**
+     * 手机已经明确要求手输连接码（认证进了 `PIN_PAIRING`，或手机发来 `ShowPinCode`）。
+     *
+     * 一旦置上就必须能看到码：`pairMode` 复位、`RememberedPeersChanged`、状态刷新都不许把它盖回「只显二维码」，
+     * 只有配对成功、连接结束、或者开始下一次连接才清。0.3.14 上「手机要码、车机只有二维码」就是缺这个标记。
+     */
+    val pinRequired: Boolean = false,
+    /** 本机记着的已连接设备台数（可信且不在待重配）：0 台时二维码和连接码都给，新手机第一次来才有码可用。 */
     val rememberedPeers: Int = 0,
     /**
      * 投屏段的状态，由有线的 [ConnectionReducer] 归并（WiFi 段与有线完全相同）：投屏页直接用它
@@ -260,12 +267,17 @@ object WirelessReducer {
             autoReconnect = signal.autoReconnect,
             direct = signal.direct,
             pairMode = signal.pairMode,
+            // 新的一次连接从零开始：上一次「手机要码」的标记不能带过来。
+            pinRequired = false,
             rememberedPeers = signal.rememberedPeers,
             // 自动回到等待时留着上一次的结束原因，看得出刚才为什么断了。
             notice = if (signal.autoReconnect) state.notice else null,
         )
 
-        is WirelessSignal.PairModeChanged -> state.copy(pairMode = signal.mode)
+        // 设置页「新增」等只改摆法，不动「手机要了码」这件事：要了码就一直给码，直到配对成功或这次连接结束。
+        is WirelessSignal.PairModeChanged -> state.copy(
+            pairMode = if (state.pinRequired) PairMode.MANUAL_ADD else signal.mode,
+        )
 
         is WirelessSignal.RememberedPeersChanged -> state.copy(rememberedPeers = signal.count)
 
@@ -331,17 +343,32 @@ object WirelessReducer {
         }
         val next = state.copy(projection = projection)
         return when (event) {
-            is SessionEvent.AuthStarted -> connecting(
-                next,
-                if (event.mode == AuthMode.PIN_PAIRING) WirelessStep.AUTH_PAIRING else WirelessStep.AUTH_TRUSTED,
+            // 手机要码（`PIN_PAIRING`）：这一刻就双显，之后不许被复位逻辑盖回「只显二维码」。
+            // 目标场景就是手机扫完码、蓝牙还没连上就先提示输码，此时界面还在等扫码，也必须有码。
+            is SessionEvent.AuthStarted -> if (event.mode == AuthMode.PIN_PAIRING) {
+                connecting(next, WirelessStep.AUTH_PAIRING).copy(pinRequired = true, pairMode = PairMode.MANUAL_ADD)
+            } else {
+                connecting(next, WirelessStep.AUTH_TRUSTED)
+            }
+            // 蓝牙段中途手机又要码：同样立刻给出。
+            is SessionEvent.ShowPinCode -> next.copy(
+                pinCode = event.pinCode,
+                pinRequired = true,
+                pairMode = PairMode.MANUAL_ADD,
             )
             is SessionEvent.Authenticated -> connecting(next, WirelessStep.NEGOTIATING_WIFI).copy(
                 qrCode = null,
-                pinCode = null,
-                // 配对完成后回到默认态：下次进等待只给二维码（本机已经记着这台手机了）。
-                pairMode = PairMode.AUTO,
+                // 这一屏已经摆了连接码的，不许因为「认证通过」就当场撤：手机上还停在输码那一屏时要能对着核。
+                // 码留到手机真的连上 WiFi（`PhoneConnected`）或本次连接结束再撤。下次开始等待时自然是只给二维码。
+                pinCode = if (next.pinRequired) next.pinCode else null,
+                pinRequired = next.pinRequired,
+                pairMode = if (next.pinRequired) PairMode.MANUAL_ADD else PairMode.AUTO,
             )
-            is SessionEvent.PhoneConnected -> connecting(next, WirelessStep.WIFI_HANDSHAKE).copy(qrCode = null, pinCode = null)
+            is SessionEvent.PhoneConnected -> connecting(next, WirelessStep.WIFI_HANDSHAKE).copy(
+                qrCode = null,
+                pinCode = null,
+                pinRequired = false,
+            )
             // WiFi 控制通道上握手完，认证早已在蓝牙上做完，手机接着就要设备会话。
             is SessionEvent.ControlHandshakeCompleted -> connecting(next, WirelessStep.DEVICE_SESSION)
             is SessionEvent.DeviceSessionReady -> connecting(next, WirelessStep.WAITING_PROJECTION)
@@ -369,6 +396,7 @@ object WirelessReducer {
         step = null,
         qrCode = null,
         pinCode = null,
+        pinRequired = false,
         projection = ConnectionReducer.reduce(state.projection, ConnectionSignal.StopRequested),
     )
 }

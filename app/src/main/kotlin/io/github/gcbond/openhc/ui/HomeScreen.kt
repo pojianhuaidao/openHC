@@ -268,7 +268,11 @@ private fun ConnectCard(
                 )
             }
             wireless.phase != WirelessPhase.IDLE -> {
-                val qr = wireless.qrCode.takeIf { wireless.phase == WirelessPhase.WAITING_FOR_SCAN }
+                // 手机要了码就别把扫码页撤掉：认证已开始（阶段切到连接中）时二维码和连接码还得摆在屏幕上，
+                // 否则手机提示输码、车机这边只剩下投屏进度，看不到码。
+                val qr = wireless.qrCode.takeIf {
+                    wireless.phase == WirelessPhase.WAITING_FOR_SCAN || wireless.pinRequired
+                }
                 if (qr != null) {
                     WirelessScanContent(wireless, qr, wirelessActions, fillHeight, wide, cable)
                 } else {

@@ -1,15 +1,22 @@
 package io.github.gcbond.openhc.ui
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import android.util.Log
 import io.github.gcbond.openhc.BuildConfig
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.update.UpdateChecker
@@ -45,6 +52,58 @@ internal fun AboutSettingsSection() {
     var tip by remember { mutableStateOf<String?>(null) }
     var tipWarn by remember { mutableStateOf(false) }
     var tipOpensPermission by remember { mutableStateOf(false) }
+
+    // 点「下载安装」：下载 → 系统安装器。放在这里是为了从系统设置「安装未知应用」页返回后能直接接着装。
+    val installNow: () -> Unit = {
+        val release = pending
+        if (release != null) {
+            installing = true
+            tip = null
+            tipWarn = false
+            tipOpensPermission = false
+            UpdateInstaller.downloadAndInstall(app, release) { result ->
+                installing = false
+                when (result) {
+                    UpdateInstaller.Result.NeedPermission -> {
+                        tip = app.getString(R.string.about_need_permission)
+                        tipWarn = true
+                        tipOpensPermission = true
+                    }
+                    UpdateInstaller.Result.Started -> {
+                        tip = app.getString(R.string.about_install_started)
+                        tipWarn = false
+                        tipOpensPermission = false
+                    }
+                    is UpdateInstaller.Result.Failed -> {
+                        tip = app.getString(R.string.about_download_failed, result.reason)
+                        tipWarn = true
+                        tipOpensPermission = false
+                    }
+                }
+            }
+        }
+    }
+
+    // 车主去系统里允许了「安装未知应用」再返回：开关已经开了就直接接着装，不用再点一次按钮。
+    // 只在「刚跳去授权过」这一种情况下自动续装，平时回到前台不会平白无故开始下载。
+    var retriedAfterGrant by remember { mutableStateOf(false) }
+    val activity = LocalActivity.current
+    val currentInstall by rememberUpdatedState(installNow)
+    DisposableEffect(activity) {
+        // LocalActivity 给的是 Activity；生命周期要 LifecycleOwner（ComponentActivity 才有）。取不到就退化为「不自动续装」。
+        val owner = activity as? LifecycleOwner
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && tipOpensPermission && !installing && !retriedAfterGrant &&
+                pending != null && UpdateInstaller.canInstall(app)
+            ) {
+                retriedAfterGrant = true
+                Log.i("HiCar-Update", "已允许安装未知应用，从设置页返回后继续安装")
+                currentInstall()
+            }
+        }
+        owner?.lifecycle?.addObserver(observer)
+        onDispose { owner?.lifecycle?.removeObserver(observer) }
+    }
 
     val status = when {
         lastCheckFailed && lastCheckNote.isNotEmpty() -> lastCheckNote
@@ -121,32 +180,7 @@ internal fun AboutSettingsSection() {
                         text = stringResource(R.string.about_install_button, pending.versionName),
                         kind = ActionKind.PRIMARY,
                         enabled = !installing && !checking,
-                        onClick = {
-                            installing = true
-                            tip = null
-                            tipWarn = false
-                            tipOpensPermission = false
-                            UpdateInstaller.downloadAndInstall(app, pending) { result ->
-                                installing = false
-                                when (result) {
-                                    UpdateInstaller.Result.NeedPermission -> {
-                                        tip = app.getString(R.string.about_need_permission)
-                                        tipWarn = true
-                                        tipOpensPermission = true
-                                    }
-                                    UpdateInstaller.Result.Started -> {
-                                        tip = app.getString(R.string.about_install_started)
-                                        tipWarn = false
-                                        tipOpensPermission = false
-                                    }
-                                    is UpdateInstaller.Result.Failed -> {
-                                        tip = app.getString(R.string.about_download_failed, result.reason)
-                                        tipWarn = true
-                                        tipOpensPermission = false
-                                    }
-                                }
-                            }
-                        },
+                        onClick = installNow,
                     )
                     ActionButton(
                         text = stringResource(R.string.about_skip_button),

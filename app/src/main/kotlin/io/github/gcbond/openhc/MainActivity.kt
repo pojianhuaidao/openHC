@@ -64,6 +64,8 @@ import io.github.gcbond.openhc.wireless.WirelessController
 import io.github.gcbond.openhc.wireless.WirelessPhase
 import io.github.gcbond.openhc.wireless.WirelessStartFlow
 import kotlin.system.exitProcess
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * 唯一的界面：首页、设置、全屏投屏页。连接本身在 [ConnectionController] 和前台服务里，界面关掉不影响。
@@ -389,8 +391,18 @@ class MainActivity : ComponentActivity() {
             if (reopenHotspot) R.string.app_exit_restart_hotspot else R.string.app_exit_plain,
             Toast.LENGTH_SHORT,
         ).show()
-        // 先让连接收尾（拆直连组、断有线），再开热点：直连组和热点抢同一块 WiFi。
-        wireless.stop()
+        // 先让无线那边完整收手（停广播、注销蓝牙入口与休眠监听、停定时重试、记下「用户退出了」），
+        // 再让连接收尾（拆直连组、断有线），最后开热点：直连组和热点抢同一块 WiFi。
+        // 宏普达这类车机熄火不是关机：不把广播真停掉，锁车以后手机还会收到「要连 HiCar」。
+        // 等无线那边真的收完手（有上限，收不完也照样退出，不挡车主下车）。
+        val stopped = CountDownLatch(1)
+        wireless.shutdown { stopped.countDown() }
+        try {
+            stopped.await(EXIT_WAIT_MS, TimeUnit.MILLISECONDS)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            Log.w(TAG, "退出应用：等无线收手被中断，直接继续")
+        }
         controller.stop()
         Thread({
             if (reopenHotspot) {
@@ -410,6 +422,9 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val TAG = "HiCar-App"
+
+        /** 退出时最多等无线收手这么久：等不到也照样退，不挡车主下车。 */
+        const val EXIT_WAIT_MS = 1_500L
     }
 }
 
