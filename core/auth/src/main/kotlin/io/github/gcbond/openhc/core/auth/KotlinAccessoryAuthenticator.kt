@@ -69,6 +69,9 @@ class KotlinAccessoryAuthenticator(
     private val identity: LocalIdentity
     override val peerTrusted: Boolean
 
+    /** 本机记着这台手机，但它上次免码回连被拒过（`Peer(17)` / `NotTrusted`），已标成「待重配」。 */
+    override val peerReconnectPending: Boolean
+
     private var state = State.INIT
     private var lastState = State.INIT
     private var operationCode = HcOperation.NO_OPERATION
@@ -78,12 +81,15 @@ class KotlinAccessoryAuthenticator(
     private var sessionKey: ByteArray? = null
 
     /**
-     * 本机对这台手机的信任记录。
+     * 本机对这台手机**可用**的信任记录：待重配的设备按「没有记录」处理。
      *
-     * 被标记成「待重配」（[TrustStore.markReconnectPending]）时**仍按已信任对待**：免码回连要继续走到
-     * STS 证明阶段，让手机自己以 Peer(17) 拒掉，手机端才会提示重新配对/扫码。
-     * 曾经在这里按「没有记录」处理，结果是车机抢在手机前面以 NotTrusted 结束：手机端只看到「连接失败」，
-     * 既不知道要重新配对，也不会去扫车机上已经显示出来的二维码，于是每次点「开始连接」都秒失败。
+     * 待重配意味着上次免码回连已经被这台手机拒过（`Peer(17)`），两边存下的长期密钥对不上：留着记录建认证库，
+     * 只会一路走到 STS 证明阶段、再被手机以 17 拒掉，用户每次点「开始连接」都秒失败，车上「先在手机上删掉
+     * 本车机再扫码」的提示跟认证实际行为也对不上。所以这里不建库，上层把握手应答帧回出去、等它在同一条连接上
+     * 改走输码（[HiCarAuthSession] 的 untrustedReconnect 分支）。
+     *
+     * 记录本身不删（[TrustStore.markReconnectPending] 只是标记），「已连接设备」里还看得见这台手机，
+     * 用户也看得出「这台出过问题」，而不是莫名其妙少了一台。
      */
     private val trustedPeer: TrustedPeer?
 
@@ -96,7 +102,8 @@ class KotlinAccessoryAuthenticator(
     init {
         identity = trustStore.findLocalIdentity(serviceId, selfId)
             ?: LocalIdentity(serviceId, selfId, random.draw(Ed25519Keys.KEY_LENGTH))
-        trustedPeer = trustStore.findPeer(serviceId, peerId)
+        peerReconnectPending = trustStore.isReconnectPending(serviceId, peerId)
+        trustedPeer = trustStore.findPeer(serviceId, peerId)?.takeIf { !peerReconnectPending }
         peerTrusted = trustedPeer != null
     }
 

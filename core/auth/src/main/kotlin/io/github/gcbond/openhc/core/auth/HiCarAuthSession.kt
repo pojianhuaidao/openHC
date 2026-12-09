@@ -244,7 +244,10 @@ class HiCarAuthSession(
         }
         val pin = if (hasPin) config.pin ?: (generatedPin ?: PinCodes.random(random).also { generatedPin = it }) else null
         val auth = authenticators.create(AccessoryAuthConfig(config.service, config.selfAuthId, deviceId, pin))
-        val note = HiCarAuthAction.Note("手机握手：$flags；本机有这台手机的配对记录=${auth.peerTrusted}")
+        val note = HiCarAuthAction.Note(
+            "手机握手：$flags；本机有这台手机的可用配对记录=${auth.peerTrusted}" +
+                if (auth.peerReconnectPending) "；这台手机在待重配" else "",
+        )
         if (!hasPin && !auth.peerTrusted) {
             // 手机要求免码回连，但本机没有它的信任记录。
             // 无线首次配对时手机常常先按免码回连探一次，用户输完连接码后会在同一条连接上重发
@@ -259,10 +262,16 @@ class HiCarAuthSession(
             // 所以先把握手应答帧回出去，让手机推进；认证库仍不建（本机没有它的配对记录），
             // 手机若接着按免码回连发认证数据，按未信任结束，界面据此提示删旧记录重扫码。
             untrustedReconnect = true
+            val why = if (auth.peerReconnectPending) {
+                "这台手机在待重配（上次免码回连被它拒了，两边密钥已对不上）：" +
+                    "先回握手应答帧，再等它在同一条连接上改走输码；手机上要先删掉本车机"
+            } else {
+                "本机没有这台手机的配对记录：先回握手应答帧，再等它在同一条连接上改走输码"
+            }
             return listOfNotNull(
                 repeat,
                 note,
-                HiCarAuthAction.Note("本机没有这台手机的配对记录：先回握手应答帧，再等它在同一条连接上改走输码"),
+                HiCarAuthAction.Note(why),
                 HiCarAuthAction.Send(handshakeResponse(phone, pin)),
                 HiCarAuthAction.AwaitPinPairing(PIN_RETRY_MILLIS, untrustedReconnect = true),
             )

@@ -17,6 +17,14 @@ interface AccessoryAuthenticator {
     /** 本机是否已有这台手机的长期信任记录（决定能否免码回连）。创建时确定。 */
     val peerTrusted: Boolean
 
+    /**
+     * 本机记着这台手机、但上次免码回连被它拒过（`Peer(17)` / `NotTrusted`），已标成「待重配」。
+     *
+     * 这种设备再按免码回连来必被拒（两边密钥已经对不上）：认证上按未信任处理，界面直接给二维码 + 连接码，
+     * 让用户在手机上删掉本车机后重扫。记录本身不删，这样「已连接设备」里还看得见这台手机。
+     */
+    val peerReconnectPending: Boolean get() = false
+
     /** 是否已经得出结果（成功或失败）。 */
     val isFinished: Boolean
 

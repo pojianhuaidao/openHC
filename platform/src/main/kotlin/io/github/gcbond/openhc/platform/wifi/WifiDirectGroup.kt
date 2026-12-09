@@ -111,6 +111,12 @@ class WifiDirectGroupOwner(
     private var pass = ""
     private var deadline = 0L
 
+    /** 本次申请建组的等待时长（按第几个频率算，见 [groupWaitMs]），只用于日志与宽限判定。 */
+    private var waitMs = 0L
+
+    /** 本次申请已经给过「组出现了但还没就绪」的宽限。 */
+    private var settled = false
+
     /** 安卓 6～9 上本次指定过直连信道，拆组后要设回不限制。 */
     private var pinned = false
 
@@ -317,7 +323,9 @@ class WifiDirectGroupOwner(
         if (stopped || stage != Stage.CREATING) return
         log("按 ${label(requested)} 申请建组：系统收下了，等组建好")
         stage = Stage.WAITING_GROUP
-        deadline = now() + GROUP_WAIT_MS
+        waitMs = groupWaitMs(index)
+        settled = false
+        deadline = now() + waitMs
         pollGroup()
     }
 
@@ -346,8 +354,19 @@ class WifiDirectGroupOwner(
                 handler.postDelayed(poll, POLL_MS)
                 return@groupInfo
             }
+            if (group != null && !settled) {
+                // 组已经出现，只是网卡/地址/频率还没就绪：低端方案上这一段能拖好几秒，先别拆。
+                settled = true
+                deadline = now() + GROUP_SETTLE_MS
+                log(
+                    "按 ${label(requested)} 建组：组已经出现，网卡/地址/频率还没就绪，" +
+                        "再等 ${GROUP_SETTLE_MS / 1000} 秒",
+                )
+                handler.postDelayed(poll, POLL_MS)
+                return@groupInfo
+            }
             log(
-                "按 ${label(requested)} 申请后 ${GROUP_WAIT_MS / 1000} 秒内组没建好" +
+                "按 ${label(requested)} 申请后 ${waitMs / 1000} 秒内组没建好" +
                     "（组${if (group == null) "没出现" else "缺网卡、地址或频率"}），拆掉换下一个",
             )
             stage = Stage.CREATING
@@ -618,6 +637,18 @@ class WifiDirectGroupOwner(
 
     private fun describe(e: Throwable): String = e.javaClass.simpleName + (e.message?.let { "：$it" } ?: "")
 
+    /**
+     * 第 [i] 个频率的建组等待时长：第一个按 [GROUP_WAIT_MS] 打底，往后每个多加 [GROUP_WAIT_STEP_MS]，
+     * 封顶 [GROUP_WAIT_MAX_MS]。
+     *
+     * 换到后面的频率本身就说明前面慢了（低端方案建组慢、系统还在收拾上一轮），越往后越该多等一会儿，
+     * 而不是用同一个 5 秒把每个频率都判死。
+     */
+    private fun groupWaitMs(i: Int): Long {
+        val extra = GROUP_WAIT_STEP_MS * i.coerceAtLeast(0)
+        return (GROUP_WAIT_MS + extra).coerceAtMost(GROUP_WAIT_MAX_MS)
+    }
+
     private fun now() = SystemClock.elapsedRealtime()
 
     private companion object {
@@ -630,8 +661,19 @@ class WifiDirectGroupOwner(
         /** 拆残留组后等它真的没了的上限。 */
         const val CLEAR_WAIT_MS = 3_000L
 
-        /** 申请建组后等组建好（有网卡、地址、频率）的上限。 */
-        const val GROUP_WAIT_MS = 5_000L
+        /**
+         * 申请建组后等组建好（有网卡、地址、频率）的时长：第一个频率按这个打底，每换下一个频率再加
+         * [GROUP_WAIT_STEP_MS]，最多 [GROUP_WAIT_MAX_MS]。
+         *
+         * 低端方案（6315/7862 这类 UMS512 车机）建组明显比 7870 慢：固定 5 秒会把「快好了」的组当成没建成，
+         * 拆掉换频率，于是每个频率都只等到 5 秒，一路拆到底也连不上。7870 在 5 秒内就成组，放宽不影响它。
+         */
+        const val GROUP_WAIT_MS = 8_000L
+        const val GROUP_WAIT_STEP_MS = 4_000L
+        const val GROUP_WAIT_MAX_MS = 20_000L
+
+        /** 组已经出现、只差网卡/地址/频率时，拆组之前再等的宽限（每个频率只给一次）。 */
+        const val GROUP_SETTLE_MS = 6_000L
 
         const val POLL_MS = 200L
 
@@ -647,8 +689,13 @@ class WifiDirectGroupOwner(
         /** 拆组再设回信道时等系统回话的上限。 */
         const val UNPIN_WAIT_MS = 3_000L
 
-        /** 安卓 6～9 指定信道时等系统回话的上限。 */
-        const val PIN_WAIT_MS = 3_000L
+        /**
+         * 安卓 6～9 指定信道时等系统回话的上限。
+         *
+         * 低端方案上系统的直连服务起来得慢，3 秒常常等不到回话，被当成「直连没开」直接判死；
+         * 放宽到 5 秒，7870 上系统一秒内就回，不受影响。
+         */
+        const val PIN_WAIT_MS = 5_000L
     }
 }
 
