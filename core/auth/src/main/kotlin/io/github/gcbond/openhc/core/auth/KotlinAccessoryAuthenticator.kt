@@ -87,7 +87,7 @@ class KotlinAccessoryAuthenticator(
      */
     private val trustedPeer: TrustedPeer?
 
-    /** 交换阶段算出来的配对结果：等手机侧确认（ACK 或正常关闭认证子通道）后再写库。 */
+    /** 交换阶段算出来的配对结果：只有手机回 AUTH_ACK（0x0012）才算确认、才写库。 */
     private var pendingPairing: TrustedPeer? = null
 
     override var isFinished: Boolean = false
@@ -104,7 +104,7 @@ class KotlinAccessoryAuthenticator(
     override fun onMessage(message: String): List<AccessoryAction> {
         if (isFinished) {
             // 交换阶段（EXCHANGE_REQUEST）结束就已经出了成功结果，手机在这之后才发 ACK 补一句确认，
-            // 随后才关闭认证子通道。这条 ACK 仍要认：配对记录就是靠它和「关闭通道」两种确认之一落库的。
+            // 随后才关闭认证子通道。配对记录只认这一条 ACK；只关通道不写库。
             return confirmPairingIfAck(message)
         }
         val root: JsonObject
@@ -334,16 +334,20 @@ class KotlinAccessoryAuthenticator(
         }
         // 这里先不写库：交换成功只说明两边算出了同一把密钥，手机要等会话跑完才把车机公钥存下来。
         // 早写会出现「车机自认已配对、手机没存下车机公钥」，下次免码回连被手机以 errorCode=17 拒掉。
-        // 所以先记着，等手机侧确认（回 ACK，或正常关闭认证子通道）再落库，见 [confirmPairing]。
+        // 所以先记着，只等手机回 AUTH_ACK（0x0012）才落库，见 [confirmPairing]；关认证子通道不算确认。
         pendingPairing = peer
         return result.response
     }
 
+    override val hasPendingPairing: Boolean get() = pendingPairing != null
+
     /**
      * 手机侧确认配对后把配对记录写库，返回是否真的写了。
      *
-     * 确认的两种表现：手机回 ACK，或在认证成功后关掉认证子通道；没确认就结束的会话不写，
-     * 它下次按免码回连来时本机没有记录，按未信任给二维码 + 配对码重新配对。
+     * 只有手机回 AUTH_ACK（0x0012）才算确认，调用点只有 ACK 这一条路：交换成功、认证成功以后手机把
+     * 认证子通道关掉，都可能发生在它还没存下车机公钥之前（实测下一次免码回连会被手机以 errorCode=17
+     * 拒掉），所以关闭不再算确认。没有确认的会话不写库，这台手机下次按免码回连来时本机没有记录，
+     * 按未信任给二维码 + 配对码重新配对。
      */
     override fun confirmPairing(): Boolean {
         val peer = pendingPairing ?: return false

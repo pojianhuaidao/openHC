@@ -65,6 +65,9 @@ class HiCarAuthSession(
     var isFinished: Boolean = false
         private set
 
+    /** 认证 TCP 是否已经关掉：关了就不会再有数据，晚到的 ACK 也不认。 */
+    private var connectionClosed: Boolean = false
+
     /**
      * 喂入认证 TCP 上收到的字节（可以是任意切分）。
      *
@@ -73,11 +76,24 @@ class HiCarAuthSession(
      */
     @Throws(MalformedMessageException::class)
     fun feed(bytes: ByteArray, offset: Int = 0, length: Int = bytes.size - offset): List<HiCarAuthAction> {
-        if (isFinished) return emptyList()
+        if (connectionClosed) return emptyList()
+        if (isFinished) {
+            // 会话已经出结果，但手机还可能补一条晚到的 ACK（0x0012）：配对记录只认它，别丢。
+            if (authenticator?.hasPendingPairing != true) return emptyList()
+            return try {
+                framer.feed(bytes, offset, length).flatMap { onLateAck(it) }
+            } catch (e: MalformedMessageException) {
+                emptyList()
+            }
+        }
         try {
             val actions = ArrayList<HiCarAuthAction>()
             for (message in framer.feed(bytes, offset, length)) {
-                if (isFinished) break
+                if (isFinished) {
+                    // 交换阶段就出成功结果了，手机随后还可能补一条 ACK（0x0012）：配对记录靠它落库，别丢。
+                    if (authenticator?.hasPendingPairing == true) actions += onLateAck(message)
+                    break
+                }
                 actions += onJsonMessage(message)
             }
             return actions
@@ -90,21 +106,51 @@ class HiCarAuthSession(
     /**
      * 认证 TCP 被关闭时调用。
      *
-     * 会话还没结束就按失败处理；已经认证成功的关闭是手机侧的配对确认：手机存下车机公钥、把认证通道关掉，
-     * 到这一下才把配对记录写库（[KotlinAccessoryAuthenticator.confirmPairing]）。
-     * 关之前还有半条没解完的消息说明不是干净收尾，同样不写。
+     * 会话还没结束就按失败处理。已经认证成功的关闭**不算**配对确认：手机把认证子通道关掉时，可能还没
+     * 把车机公钥存下来（实测这种情况下一次免码回连会被手机以 errorCode=17 拒掉）。
+     * 配对记录只在手机回 AUTH_ACK（0x0012）时写库，见 [KotlinAccessoryAuthenticator.confirmPairing]；
+     * 这里只把「还挂着一台没等到 ACK 的配对」说出来，方便排查。
      */
     fun onConnectionClosed(): List<HiCarAuthAction> {
+        connectionClosed = true
         val auth = authenticator
         if (isFinished) {
-            if (auth != null && !framer.hasPendingData && auth.confirmPairing()) {
-                return listOf(HiCarAuthAction.Note("手机已确认配对并关闭认证子通道：本机的配对记录已写入"))
+            if (auth != null && !framer.hasPendingData && auth.hasPendingPairing) {
+                return listOf(HiCarAuthAction.Note("手机关掉了认证子通道，但没有回 AUTH_ACK（0x0012）：这次不算配对确认，本机不写配对记录"))
             }
             return emptyList()
         }
         isFinished = true
         // 没跑完的会话不写库：手机那边很可能没存下车机公钥，写了下次免码回连就会被手机以 errorCode=17 拒掉。
         return listOf(HiCarAuthAction.Failed(AuthFailure.ConnectionClosed(framer.hasPendingData)))
+    }
+
+    /** 认证业务消息（`oper_type=3`）里的一条认证库消息，成功后晚到的那条 ACK 走这里。 */
+    private fun onLateAck(text: String): List<HiCarAuthAction> {
+        val auth = authenticator ?: return emptyList()
+        val data = try {
+            val root = parseJsonObject(text, "认证外层消息")
+            if (root["oper_type"].strictInt() != OPER_HICHAIN) return emptyList()
+            root.exactString("data") ?: return emptyList()
+        } catch (e: MalformedMessageException) {
+            return emptyList()
+        }
+        val actions = ArrayList<HiCarAuthAction>(2)
+        val fed = try {
+            auth.onMessage(data)
+        } catch (e: MalformedMessageException) {
+            emptyList()
+        }
+        for (action in fed) {
+            if (action is AccessoryAction.Failed) {
+                actions += HiCarAuthAction.Note("手机晚到的 AUTH_ACK（0x0012）没能写进配对记录：${action.failure}")
+                actions += HiCarAuthAction.Failed(action.failure)
+            }
+        }
+        if (actions.isEmpty() && !auth.hasPendingPairing) {
+            actions += HiCarAuthAction.Note("手机回 AUTH_ACK（0x0012）：本次配对确认，配对记录已写入")
+        }
+        return actions
     }
 
     /** 处理一条完整的外层 JSON 消息。 */

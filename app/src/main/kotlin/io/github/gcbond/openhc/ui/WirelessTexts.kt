@@ -6,6 +6,7 @@ import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.connection.EndCause
 import io.github.gcbond.openhc.connection.Notice
 import io.github.gcbond.openhc.core.auth.AuthFailure
+import io.github.gcbond.openhc.core.auth.isStalePairingRejected
 import io.github.gcbond.openhc.core.session.WirelessEndReason
 import io.github.gcbond.openhc.core.session.WirelessStep as SessionStep
 import io.github.gcbond.openhc.wireless.AutoHold
@@ -128,7 +129,12 @@ private fun wirelessEndText(reason: WirelessEndReason, direct: Boolean): String 
     is WirelessEndReason.AuthFailed -> when (reason.failure) {
         is AuthFailure.ConnectionClosed -> stringResource(R.string.wireless_end_auth_closed)
         AuthFailure.NotTrusted -> stringResource(R.string.wireless_end_not_trusted)
-        else -> stringResource(R.string.wireless_end_auth_failed, reason.failure.toString())
+        // Peer(17)：手机还记着这台车机的旧记录，但两边存的对不上。引导用户去手机上删掉车机再重配。
+        else -> if (reason.failure.isStalePairingRejected) {
+            stringResource(R.string.wireless_end_stale_pairing)
+        } else {
+            stringResource(R.string.wireless_end_auth_failed, reason.failure.toString())
+        }
     }
     is WirelessEndReason.Failed -> stringResource(
         when (reason.step) {

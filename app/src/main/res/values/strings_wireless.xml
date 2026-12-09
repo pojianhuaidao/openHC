@@ -52,6 +52,7 @@
     <!-- 结束原因 -->
     <string name="wireless_end_auth_closed">配对没有完成：手机断开了认证（在手机上取消了，或者二维码已经过期，请重新开始）</string>
     <string name="wireless_end_not_trusted">手机要求免码回连，但车机上没有它的配对记录。请在手机上删除这台车机，再重新扫码配对。</string>
+    <string name="wireless_end_stale_pairing">这台手机还记着车机的旧配对，但两边记录对不上（手机拒了免码回连）。本机已把它标成「待重配」，请先在手机上删除这台车机，再重新扫码或输码配对。</string>
     <string name="wireless_end_auth_failed">认证失败（%1$s）</string>
     <string name="wireless_end_step_bluetooth">蓝牙连接失败（%1$s）</string>
     <string name="wireless_end_step_auth">认证失败（%1$s）</string>

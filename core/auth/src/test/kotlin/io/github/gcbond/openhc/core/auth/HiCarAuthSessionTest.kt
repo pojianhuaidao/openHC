@@ -46,14 +46,18 @@ class HiCarAuthSessionTest {
 
     private fun List<HiCarAuthAction>.sentText() = filterIsInstance<HiCarAuthAction.Send>().map { it.bytes.toString(Charsets.UTF_8) }
 
+    /** 手机回的 AUTH_ACK（0x0012 = 18）：配对确认只认这一条，内容只需要消息码。 */
+    private fun ackMessage() = "{\"message\":18}"
+
     private fun pairedStore(): InMemoryTrustStore {
         val store = InMemoryTrustStore()
         val s = session(store, Vectors.string(Vectors.scenario("pair"), "carSeed"))
         s.feed(bytes(handshake(true)))
         for (m in Vectors.phoneMessages("pair")) s.feed(bytes(phoneEnvelope(3, m)))
         assertTrue(s.isFinished)
-        // 配对记录等手机侧确认：这里模拟手机关掉认证子通道。
-        s.onConnectionClosed()
+        // 配对记录只认手机回的 AUTH_ACK（0x0012）：这里补一条，模拟手机确认。
+        s.feed(bytes(phoneEnvelope(3, ackMessage())))
+        assertEquals(1, store.snapshot().peers.size)
         return store
     }
 
@@ -87,6 +91,47 @@ class HiCarAuthSessionTest {
         assertEquals(Synthetic.PHONE_ID, success.peerAuthId)
         assertTrue(s.isFinished)
         assertEquals(emptyList(), s.feed(bytes(handshake(true))))
+    }
+
+    @Test
+    fun closeWithoutAckKeepsPairingOutOfStore() {
+        val store = InMemoryTrustStore()
+        val s = session(store, Vectors.string(Vectors.scenario("pair"), "carSeed"))
+        s.feed(bytes(handshake(true)))
+        for (m in Vectors.phoneMessages("pair")) s.feed(bytes(phoneEnvelope(3, m)))
+        assertTrue(s.isFinished)
+        // 手机没回 AUTH_ACK 就把认证子通道关了：这次不算配对确认，本机不写记录。
+        val closed = s.onConnectionClosed()
+        assertTrue(closed.any { it is HiCarAuthAction.Note && it.text.contains("没有回 AUTH_ACK") })
+        assertEquals(0, store.snapshot().peers.size)
+        // 关通道以后再补 ACK 也不作数（连接已经关了）。
+        assertEquals(emptyList(), s.feed(bytes(phoneEnvelope(3, ackMessage()))))
+        assertEquals(0, store.snapshot().peers.size)
+    }
+
+    @Test
+    fun lateAckAfterSuccessWritesPairing() {
+        val store = InMemoryTrustStore()
+        val s = session(store, Vectors.string(Vectors.scenario("pair"), "carSeed"))
+        s.feed(bytes(handshake(true)))
+        for (m in Vectors.phoneMessages("pair")) s.feed(bytes(phoneEnvelope(3, m)))
+        assertTrue(s.isFinished)
+        assertEquals(0, store.snapshot().peers.size)
+        // 交换阶段已经出了成功结果，手机随后补一条 AUTH_ACK：这时候才写配对记录。
+        val actions = s.feed(bytes(phoneEnvelope(3, ackMessage())))
+        assertTrue(actions.any { it is HiCarAuthAction.Note && it.text.contains("配对记录已写入") })
+        assertEquals(1, store.snapshot().peers.size)
+        assertEquals(emptyList(), s.onConnectionClosed())
+    }
+
+    @Test
+    fun stalePairingRejectionCoversNotTrustedAndPeer17() {
+        // 本机没记录、手机按旧记录免码回连，和手机判定车机证明无效（errorCode=17），都是同一类：
+        // 只能去手机上删掉这台车机重配，自动免密重连再试也是同一个结果。
+        assertTrue(AuthFailure.NotTrusted.isStalePairingRejected)
+        assertTrue(AuthFailure.Peer(HcError.VERIFY_PROOF_FAILED.code).isStalePairingRejected)
+        assertFalse(AuthFailure.Peer(HcError.STATE_ERROR.code).isStalePairingRejected)
+        assertFalse(AuthFailure.ConnectionClosed(incompleteMessage = false).isStalePairingRejected)
     }
 
     @Test

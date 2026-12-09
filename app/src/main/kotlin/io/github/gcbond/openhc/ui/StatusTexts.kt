@@ -9,6 +9,7 @@ import io.github.gcbond.openhc.connection.Notice
 import io.github.gcbond.openhc.connection.Phase
 import io.github.gcbond.openhc.connection.Step
 import io.github.gcbond.openhc.core.auth.AuthFailure
+import io.github.gcbond.openhc.core.auth.isStalePairingRejected
 import io.github.gcbond.openhc.core.hisight.HiSightEndReason
 import io.github.gcbond.openhc.core.session.EndReason
 import io.github.gcbond.openhc.platform.usb.WiredEndReason
@@ -128,7 +129,12 @@ private fun sessionEndText(reason: EndReason): String = when (reason) {
     is EndReason.AuthFailed -> when (reason.failure) {
         is AuthFailure.ConnectionClosed -> stringResource(R.string.end_session_auth_closed)
         AuthFailure.NotTrusted -> stringResource(R.string.end_session_not_trusted)
-        else -> stringResource(R.string.end_session_auth_failed, reason.failure.toString())
+        // Peer(17)：手机还记着这台车机的旧记录，但两边存的对不上。引导用户去手机上删掉车机再重配。
+        else -> if (reason.failure.isStalePairingRejected) {
+            stringResource(R.string.end_session_stale_pairing)
+        } else {
+            stringResource(R.string.end_session_auth_failed, reason.failure.toString())
+        }
     }
     is EndReason.KeepAliveTimeout -> stringResource(R.string.end_session_keepalive)
     is EndReason.ProjectionEnded -> when (reason.reason) {

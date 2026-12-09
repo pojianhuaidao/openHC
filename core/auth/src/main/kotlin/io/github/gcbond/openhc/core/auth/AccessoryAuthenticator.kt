@@ -31,11 +31,17 @@ interface AccessoryAuthenticator {
     fun onMessage(message: String): List<AccessoryAction>
 
     /**
-     * 手机侧确认配对（收到 ACK，或在认证成功后关掉认证子通道）后把配对记录写库。
+     * 手机侧确认配对后把配对记录写库。
+     *
+     * 只有手机回了 `AUTH_ACK`（`0x0012`）才算确认：光把认证子通道关掉不算——那时手机很可能还没存下
+     * 车机公钥，写了就会出现「车机自认已配对、手机没有」，下次免码回连被手机以 errorCode=17 拒掉。
      *
      * @return 是否真的写了库（没算出配对结果、或写盘失败时为 false）。
      */
     fun confirmPairing(): Boolean = false
+
+    /** 是否还记着一台「密钥交换完了、手机还没回 ACK」的配对（关闭认证子通道时用来说明为什么没写库）。 */
+    val hasPendingPairing: Boolean get() = false
 }
 
 /** 创建认证器所需的参数。身份是 ASCII 原文（不做十六进制解码），每个 1～64 字节。 */
@@ -143,3 +149,14 @@ sealed class AuthFailure {
         override fun toString(): String = "ConnectionClosed(incompleteMessage=$incompleteMessage)"
     }
 }
+
+/**
+ * 手机按旧记录免码回连、但两边存的对不上：[AuthFailure.NotTrusted]，或手机判定车机证明无效
+ * （errorCode=[HcError.VERIFY_PROOF_FAILED]）。
+ *
+ * 这两种都只能靠「在手机上删掉这台车机、重新配对」解决：自动免密重连试多少次都是同一个结果，
+ * 所以上层不要再自动重试，直接改成等扫码/输码。
+ */
+val AuthFailure.isStalePairingRejected: Boolean
+    get() = this == AuthFailure.NotTrusted ||
+        (this is AuthFailure.Peer && errorCode == HcError.VERIFY_PROOF_FAILED.code)

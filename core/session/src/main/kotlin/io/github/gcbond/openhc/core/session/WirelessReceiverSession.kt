@@ -373,7 +373,7 @@ class WirelessReceiverSession internal constructor(
                 if (authSucceeded) {
                     diag(SessionLayer.SESSION, "认证子通道被手机关闭（认证已完成）", out)
                 }
-                // 认证已完成的关闭是手机侧的配对确认：配对记录到这一下才落库；没完成的按认证失败收尾。
+                // 认证子通道的关闭不写配对记录：只有手机回 AUTH_ACK（0x0012）才算确认，见 onConnectionClosed。
                 handleAuth(call(WirelessStep.AUTH) { checkNotNull(auth).onConnectionClosed() }, nowMillis, out)
             }
             network -> {

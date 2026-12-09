@@ -24,6 +24,7 @@ import io.github.gcbond.openhc.connection.DisplayPlan
 import io.github.gcbond.openhc.connection.VideoClarity
 import io.github.gcbond.openhc.connection.withClarity
 import io.github.gcbond.openhc.core.auth.AuthFailure
+import io.github.gcbond.openhc.core.auth.isStalePairingRejected
 import io.github.gcbond.openhc.core.common.identity.HostIdentity
 import io.github.gcbond.openhc.core.hisight.AccessUnit
 import io.github.gcbond.openhc.core.hisight.AccessUnitSink
@@ -1652,12 +1653,13 @@ class WirelessController(
             begin(Kind.MANUAL)
             if (attempt != null) return
         }
-        // 手机按旧记录免码回连、本机已把它标成待重配（Peer(17) 那一类）：别再自动免密重试，
-        // 那只会让手机在「连接失败 / 未信任」上原地打转。直接切回可扫码 + 可输码等它重配。
-        if (reason is WirelessEndReason.AuthFailed && reason.failure == AuthFailure.NotTrusted &&
+        // 手机按旧记录免码回连、但两边记录对不上（本机没这台手机的记录，或手机判车机证明无效 = Peer(17)）：
+        // 这两种都只能去手机上删掉这台车机再重配，自动免密重试只会让手机在「连接失败 / 未信任」上原地打转。
+        // 所以一次都不再自动重试，直接切回可扫码 + 可输码等它重配。
+        if (reason is WirelessEndReason.AuthFailed && reason.failure.isStalePairingRejected &&
             current.stopReason == null && !wirelessPrefs.wiredOnly && !wiredActive()
         ) {
-            Log.i(TAG, "手机按旧记录免码回连被拒（未信任），改为等扫码/输码，不再自动免密重试")
+            Log.i(TAG, "手机按旧记录免码回连被拒（${reason.failure}）：这台手机已标成待重配，改为等扫码/输码，不再自动免密重试")
             begin(Kind.MANUAL)
             if (attempt != null) return
         }
