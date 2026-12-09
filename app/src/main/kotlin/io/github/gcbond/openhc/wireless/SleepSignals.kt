@@ -102,6 +102,15 @@ internal data class SleepState(
     val screenOn: Boolean,
     val powered: Boolean?,
 ) {
-    /** 算不算「车机不在用」：灭屏或断了外部供电，二者任一命中就算。 */
-    val asleep: Boolean get() = !screenOn || powered == false
+    /**
+     * 算不算「车机不在用」。
+     *
+     * 只看屏幕：车机是整车供电、没有电池，`BatteryManager.isCharging` 在宏普达这类机器上常年报 false，
+     * 拿它当判据会让应用一启动就自认「熄火锁车」、把广播停掉（12-09 07:00 那份日志就是开机瞬间被打成休眠）。
+     * 供电位只用来记日志，不参与判定。
+     */
+    val asleep: Boolean get() = !screenOn
+
+    /** 日志用：这一拍读到的原始信号。 */
+    val detail: String get() = "屏幕${if (screenOn) "亮" else "灭"}，外部供电${powered?.let { if (it) "有" else "无" } ?: "读不到"}"
 }

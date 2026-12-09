@@ -5,18 +5,21 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * 车机「休眠」不是关机：熄火后系统还在跑。所以灭屏或外部供电断掉任一命中就要停播，
- * 锁车以后手机上不该再弹出「要连 HiCar」。
+ * 车机「休眠」不是关机：熄火后系统还在跑。判据只看屏幕——
+ * 车机是整车供电、没有电池，`isCharging` 常年报 false，拿它判定会让应用开机就自认熄火、把广播停掉。
  */
 class SleepStateTest {
     @Test
-    fun screenOffIsAsleepEvenWhileStillPowered() {
+    fun screenOffIsAsleep() {
         assertTrue(SleepState(screenOn = false, powered = true).asleep, "熄火后屏幕先灭，这时就该停播")
     }
 
     @Test
-    fun powerCutIsAsleepEvenIfScreenLooksOn() {
-        assertTrue(SleepState(screenOn = true, powered = false).asleep, "车上断电（ACC 掉电）也是休眠")
+    fun screenOnStaysAwakeEvenWithoutCharging() {
+        assertFalse(
+            SleepState(screenOn = true, powered = false).asleep,
+            "车机没有电池，供电位常年是 false；亮着屏就是还在用，不能自认熄火",
+        )
     }
 
     @Test

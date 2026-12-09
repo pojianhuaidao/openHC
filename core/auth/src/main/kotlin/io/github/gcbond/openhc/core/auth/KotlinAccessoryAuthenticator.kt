@@ -77,7 +77,14 @@ class KotlinAccessoryAuthenticator(
     private var pakeClientBuilt = false
     private var sessionKey: ByteArray? = null
 
-    /** 本机对这台手机的信任记录；被标记成「待重配」时按没有记录对待（见 [TrustStore.markReconnectPending]）。 */
+    /**
+     * 本机对这台手机的信任记录。
+     *
+     * 被标记成「待重配」（[TrustStore.markReconnectPending]）时**仍按已信任对待**：免码回连要继续走到
+     * STS 证明阶段，让手机自己以 Peer(17) 拒掉，手机端才会提示重新配对/扫码。
+     * 曾经在这里按「没有记录」处理，结果是车机抢在手机前面以 NotTrusted 结束：手机端只看到「连接失败」，
+     * 既不知道要重新配对，也不会去扫车机上已经显示出来的二维码，于是每次点「开始连接」都秒失败。
+     */
     private val trustedPeer: TrustedPeer?
 
     /** 交换阶段算出来的配对结果：等手机侧确认（ACK 或正常关闭认证子通道）后再写库。 */
@@ -89,7 +96,7 @@ class KotlinAccessoryAuthenticator(
     init {
         identity = trustStore.findLocalIdentity(serviceId, selfId)
             ?: LocalIdentity(serviceId, selfId, random.draw(Ed25519Keys.KEY_LENGTH))
-        trustedPeer = trustStore.findPeer(serviceId, peerId)?.takeIf { !trustStore.isReconnectPending(serviceId, peerId) }
+        trustedPeer = trustStore.findPeer(serviceId, peerId)
         peerTrusted = trustedPeer != null
     }
 
@@ -283,7 +290,7 @@ class KotlinAccessoryAuthenticator(
                 if (sts == null) {
                     if (pake != null || pakeClientBuilt) throw HcFailure(HcError.REPEATED_REFERENCE)
                     sts = StsServer(selfId, peerId, SESSION_KEY_LENGTH, identity, random) {
-                        // 待重配期间不拿旧公钥去验：直接按未信任让它失败，界面会提示重新扫码。
+                        // 待重配的也拿记录里的公钥去验：车机不抢先判「未信任」，让手机侧自己把这次免码拒掉。
                         trustedPeer?.publicKey
                     }
                 }
