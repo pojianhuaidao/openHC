@@ -212,6 +212,17 @@ class WirelessController(
     private var lastWiredActive = false
 
     /**
+     * 失败后「切回等扫码/输码」的重开计数、上次失败时间、挂着的延时任务。
+     *
+     * 以前这里是 `begin(Kind.MANUAL)` 直接开：手机按旧记录免码回连、鉴权一失败就在 50~100 毫秒内重建一轮，
+     * 日志里能看到一轮接一轮地空转。现在连续失败按 1s、2s、4s、8s、16s 退避，最多 [MANUAL_REOPEN_LIMIT] 次，
+     * 再多就把状态交回界面等用户自己点「开始」。
+     */
+    private var manualReopenTimes = 0
+    private var manualReopenedAt = 0L
+    private var manualReopenTask: Runnable? = null
+
+    /**
      * 热点提前开好：认证通过才申请时正赶上手机关掉自己的热点、车机 WiFi 刚断，实测安卓 10 车机上系统一直不回话。
      * 什么时候开、什么时候关见 [syncHotspotStandby]。
      */
@@ -298,6 +309,10 @@ class WirelessController(
         // 退出时注销过监听：用户又动手了，重新挂上（不然灭屏再没人管）。
         ensureSleepSignals()
         cancelAutoRetry()
+        // 用户亲手点了「开始」：失败后的重开退避重新算，之前排上的延时重开也作废。
+        cancelManualReopen()
+        manualReopenTimes = 0
+        manualReopenedAt = 0L
         // 「开始」只是等手机来，配对方式按默认走：本机记着设备时首页只摆二维码。
         begin(Kind.MANUAL, dial = manualDialTarget())
     }
@@ -365,6 +380,8 @@ class WirelessController(
     fun stop() = post {
         val current = attempt
         apply(WirelessSignal.StopRequested)
+        // 用户喊停：挂着的「失败后重开」也不能再把它开回来。
+        cancelManualReopen()
         if (current == null) {
             releaseForeground()
             return@post
@@ -759,6 +776,8 @@ class WirelessController(
         resumeWiredAfter: Boolean = false,
         dial: ReconnectTarget? = null,
     ) {
+        // 已经有人（用户点开始、蓝牙触发……）把连接开起来了：还没到点的「失败后重开」就不用了。
+        cancelManualReopen()
         if (attempt != null) return
         // 退出应用、车机休眠：后台任何入口都不再开新播放/新广播（熄火锁车后手机不该再收到邀请）。
         if (exitedByUser || sleeping != null) {
@@ -1628,6 +1647,11 @@ class WirelessController(
     private fun afterAttempt(current: Attempt) {
         // 热点跟着连接走：连接结束就关、复查车机 WiFi（见 [syncHotspotStandby]）。不再自动回到等待。
         lastEndByUser = current.stopReason == StopReason.USER
+        // 这次真的投上屏了（不是失败循环里的一轮）：失败后的重开退避从头算。
+        if (current.projected) {
+            manualReopenTimes = 0
+            manualReopenedAt = 0L
+        }
         current.phoneAddress?.let { triggers.onSessionEnded(it, current.projected, stoppedByUser = lastEndByUser) }
         if (current.resumeWiredAfter && !wirelessPrefs.wiredOnly && !wiredActive()) {
             Log.i(TAG, "无线连接结束，让有线回到等插线（之前为无线让出来的）")
@@ -1655,15 +1679,51 @@ class WirelessController(
         }
         // 手机按旧记录免码回连、但两边记录对不上（本机没这台手机的记录，或手机判车机证明无效 = Peer(17)）：
         // 这两种都只能去手机上删掉这台车机再重配，自动免密重试只会让手机在「连接失败 / 未信任」上原地打转。
-        // 所以一次都不再自动重试，直接切回可扫码 + 可输码等它重配。
+        // 所以切回可扫码 + 可输码等它重配，但重开要退避、要有次数上限（见 [reopenManualAfterFailure]）。
         if (reason is WirelessEndReason.AuthFailed && reason.failure.isStalePairingRejected &&
             current.stopReason == null && !wirelessPrefs.wiredOnly && !wiredActive()
         ) {
             Log.i(TAG, "手机按旧记录免码回连被拒（${reason.failure}）：这台手机已标成待重配，改为等扫码/输码，不再自动免密重试")
-            begin(Kind.MANUAL)
-            if (attempt != null) return
+            if (reopenManualAfterFailure(reason.failure.toString())) return
         }
         refreshIdleStatus("上一次连接结束")
+    }
+
+    /**
+     * 失败后切回「等扫码/输码」的重开：带最小间隔和次数上限。
+     *
+     * 连续失败按 1s、2s、4s、8s、16s 退避；到 [MANUAL_REOPEN_LIMIT] 次就不再自己开，界面留着让用户决定
+     * （手机端删掉车机记录再来扫）。返回 true 表示已经排上延时任务、这次收尾不用再刷新空闲说明。
+     */
+    private fun reopenManualAfterFailure(why: String): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (manualReopenedAt != 0L && now - manualReopenedAt > MANUAL_REOPEN_RESET_MS) manualReopenTimes = 0
+        if (manualReopenTimes >= MANUAL_REOPEN_LIMIT) {
+            Log.i(TAG, "失败后重开已经连续 ${manualReopenTimes} 次（$why）：不再自动重开，等用户点开始或手机端删记录后重配")
+            manualReopenTask?.let { handler.removeCallbacks(it) }
+            manualReopenTask = null
+            return false
+        }
+        val gap = MANUAL_REOPEN_MIN_GAP_MS shl manualReopenTimes.coerceAtMost(4)
+        manualReopenTimes++
+        manualReopenedAt = now
+        manualReopenTask?.let { handler.removeCallbacks(it) }
+        val task = Runnable {
+            manualReopenTask = null
+            if (attempt != null || waitingForUi) return@Runnable
+            Log.i(TAG, "失败后 ${gap} 毫秒重开（第 ${manualReopenTimes} 次）：$why")
+            begin(Kind.MANUAL)
+            if (attempt == null) refreshIdleStatus("上一次连接失败")
+        }
+        manualReopenTask = task
+        handler.postDelayed(task, gap)
+        return true
+    }
+
+    /** 作废还挂着的「失败后重开」延时任务。 */
+    private fun cancelManualReopen() {
+        manualReopenTask?.let { handler.removeCallbacks(it) }
+        manualReopenTask = null
     }
 
     // ---------------------------------------------------------------- 前台服务
@@ -1750,6 +1810,15 @@ class WirelessController(
         const val SURFACE_WAIT_MS = 1_500L
 
         const val TAG = "HiCar-Wireless"
+
+        /** 失败后重开「等扫码/输码」的最小间隔：连续失败按 1s、2s、4s、8s、16s 翻倍。 */
+        const val MANUAL_REOPEN_MIN_GAP_MS = 1_000L
+
+        /** 失败后自动重开的最多次数：再多就不自己开了，把界面交回用户（手机端得先删掉车机记录再重配）。 */
+        const val MANUAL_REOPEN_LIMIT = 5
+
+        /** 距上次失败超过这么久就算另一回事，退避从头算。 */
+        const val MANUAL_REOPEN_RESET_MS = 60_000L
 
         /** 连接串发给手机后等这么久再抓网络现场：手机要先关联上热点、再拿地址，抓早了什么都没有。 */
         const val SNAPSHOT_DELAY_MS = 6_000L

@@ -97,6 +97,7 @@ internal class ProductionWirelessLayers(
         return object : AuthLayer {
             override fun feed(data: ByteArray, offset: Int, length: Int) = session.feed(data, offset, length)
             override fun onConnectionClosed() = session.onConnectionClosed()
+            override fun onDataChannelEntered() = session.onDataChannelEntered()
         }
     }
 

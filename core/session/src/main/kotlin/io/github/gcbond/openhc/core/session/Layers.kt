@@ -66,6 +66,9 @@ internal interface NearbyLayer {
 internal interface AuthLayer {
     fun feed(data: ByteArray, offset: Int, length: Int): List<HiCarAuthAction>
     fun onConnectionClosed(): List<HiCarAuthAction>
+
+    /** 会话已经跑进数据通道：配对记录在这时候落库（手机不再发 AUTH_ACK，见 HiCarAuthSession.onDataChannelEntered）。 */
+    fun onDataChannelEntered(): List<HiCarAuthAction> = emptyList()
 }
 
 internal interface DmsdpLayer {
@@ -128,6 +131,9 @@ internal class ProductionLayers(
         return object : AuthLayer {
             override fun feed(data: ByteArray, offset: Int, length: Int) = session.feed(data, offset, length)
             override fun onConnectionClosed() = session.onConnectionClosed()
+
+            // 有线一样不认 AUTH_ACK：业务通道加密就绪时写配对记录（调用点在 ReceiverSession 的 EncryptionEnabled）。
+            override fun onDataChannelEntered() = session.onDataChannelEntered()
         }
     }
 

@@ -46,7 +46,7 @@ class HiCarAuthSessionTest {
 
     private fun List<HiCarAuthAction>.sentText() = filterIsInstance<HiCarAuthAction.Send>().map { it.bytes.toString(Charsets.UTF_8) }
 
-    /** 手机回的 AUTH_ACK（0x0012 = 18）：配对确认只认这一条，内容只需要消息码。 */
+    /** 手机回的 AUTH_ACK（0x0012 = 18）：只是配对确认的快路径，主路径是会话进数据通道。内容只需要消息码。 */
     private fun ackMessage() = "{\"message\":18}"
 
     private fun pairedStore(): InMemoryTrustStore {
@@ -55,8 +55,8 @@ class HiCarAuthSessionTest {
         s.feed(bytes(handshake(true)))
         for (m in Vectors.phoneMessages("pair")) s.feed(bytes(phoneEnvelope(3, m)))
         assertTrue(s.isFinished)
-        // 配对记录只认手机回的 AUTH_ACK（0x0012）：这里补一条，模拟手机确认。
-        s.feed(bytes(phoneEnvelope(3, ackMessage())))
+        // 实机上手机不发 AUTH_ACK（0x0012）：配对记录挂在「会话跑进数据通道」这一步。
+        s.onDataChannelEntered()
         assertEquals(1, store.snapshot().peers.size)
         return store
     }
@@ -94,19 +94,55 @@ class HiCarAuthSessionTest {
     }
 
     @Test
-    fun closeWithoutAckKeepsPairingOutOfStore() {
+    fun authChannelClosedThenDataChannelWritesPairing() {
         val store = InMemoryTrustStore()
         val s = session(store, Vectors.string(Vectors.scenario("pair"), "carSeed"))
         s.feed(bytes(handshake(true)))
         for (m in Vectors.phoneMessages("pair")) s.feed(bytes(phoneEnvelope(3, m)))
         assertTrue(s.isFinished)
-        // 手机没回 AUTH_ACK 就把认证子通道关了：这次不算配对确认，本机不写记录。
+        // 实机上的顺序：手机先把认证子通道关掉（就是它在说“认证完事了”），关的这一刻不写记录。
         val closed = s.onConnectionClosed()
-        assertTrue(closed.any { it is HiCarAuthAction.Note && it.text.contains("没有回 AUTH_ACK") })
+        assertTrue(closed.any { it is HiCarAuthAction.Note && it.text.contains("配对记录还没写") })
         assertEquals(0, store.snapshot().peers.size)
-        // 关通道以后再补 ACK 也不作数（连接已经关了）。
+        // 关完认证子通道，手机才来商量数据通道：到这一步它已经存了车机公钥，配对记录这时落库。
+        val entered = s.onDataChannelEntered()
+        assertTrue(entered.any { it is HiCarAuthAction.Note && it.text.contains("配对记录已写入") })
+        assertEquals(1, store.snapshot().peers.size)
+        // 关通道以后再补 ACK 也不作数（连接已经关了），但也别把已有记录弄坏。
         assertEquals(emptyList(), s.feed(bytes(phoneEnvelope(3, ackMessage()))))
+        assertEquals(1, store.snapshot().peers.size)
+    }
+
+    @Test
+    fun closeBeforeAuthFinishedWritesNothing() {
+        val store = InMemoryTrustStore()
+        val s = session(store, Vectors.string(Vectors.scenario("pair"), "carSeed"))
+        s.feed(bytes(handshake(true)))
+        // 交换还没跑完手机就把通道关了：按失败处理，谁也别想拿它写配对记录。
+        val closed = s.onConnectionClosed()
+        assertTrue(closed.any { it is HiCarAuthAction.Failed })
         assertEquals(0, store.snapshot().peers.size)
+        // 失败之后再来一句「进数据通道」也不作数。
+        assertEquals(emptyList(), s.onDataChannelEntered())
+        assertEquals(0, store.snapshot().peers.size)
+        assertEquals(0, store.snapshot().identities.size)
+    }
+
+    @Test
+    fun enteringDataChannelWritesPairing() {
+        val store = InMemoryTrustStore()
+        val s = session(store, Vectors.string(Vectors.scenario("pair"), "carSeed"))
+        s.feed(bytes(handshake(true)))
+        for (m in Vectors.phoneMessages("pair")) s.feed(bytes(phoneEnvelope(3, m)))
+        assertTrue(s.isFinished)
+        assertEquals(0, store.snapshot().peers.size)
+        // 手机接受车机给的数据通道、开始组网：到这一步它已经存了车机公钥，配对记录这时落库。
+        val actions = s.onDataChannelEntered()
+        assertTrue(actions.any { it is HiCarAuthAction.Note && it.text.contains("配对记录已写入") })
+        assertEquals(1, store.snapshot().peers.size)
+        // 重发协商再来一遍不重复写、也不报错。
+        assertEquals(emptyList(), s.onDataChannelEntered())
+        assertEquals(1, store.snapshot().peers.size)
     }
 
     @Test

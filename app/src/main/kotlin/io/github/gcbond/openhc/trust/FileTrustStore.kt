@@ -100,12 +100,16 @@ class FileTrustStore private constructor(
         if (reconnectPending.remove(authId.toHex())) persistPending()
     }
 
-    /** 认证跑通（免码回连或刚配好）：刷新「最后连接时间」。写不进去不影响连接，只是列表里的时间不动。 */
+    /**
+     * 认证跑通（免码回连或刚配好）：刷新「最后连接时间」。写不进去不影响连接，只是列表里的时间不动。
+     *
+     * 这里**不动**「待重配」标记：认证过只说明两边算出了同一把会话密钥，后面的 P2P / 投屏还可能失败
+     * （实测 0.3.17 就是这样，免码回连鉴权过了、会话没跑起来，标记被这里提前清掉，界面上的「待重配」
+     * 提示一闪就没）。标记只由 [clearReconnectPending] 显式清，调用点是会话真正进入数据通道那一步。
+     */
     @Synchronized
     override fun noteConnected(serviceId: ServiceId, authId: ByteArray) {
-        val hex = authId.toHex()
-        if (reconnectPending.remove(hex)) persistPending()
-        remember(hex)
+        remember(authId.toHex())
     }
 
     // ---- 「待重配」标记的落盘 ----

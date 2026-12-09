@@ -65,6 +65,15 @@ class HiCarAuthSession(
     var isFinished: Boolean = false
         private set
 
+    /**
+     * 认证真的成功了（交换阶段出了成功结果）。
+     *
+     * 和 [isFinished] 分开存：连接没跑完就被关掉也会置 [isFinished]，但那种不算数，不能拿它写配对记录。
+     * 也不能用 [connectionClosed] 当“失败”判据——实机上手机就是先把认证子通道关掉、再来商量数据通道，
+     * 关通道是正常流程的一部分。
+     */
+    private var succeeded: Boolean = false
+
     /** 认证 TCP 是否已经关掉：关了就不会再有数据，晚到的 ACK 也不认。 */
     private var connectionClosed: Boolean = false
 
@@ -78,7 +87,8 @@ class HiCarAuthSession(
     fun feed(bytes: ByteArray, offset: Int = 0, length: Int = bytes.size - offset): List<HiCarAuthAction> {
         if (connectionClosed) return emptyList()
         if (isFinished) {
-            // 会话已经出结果，但手机还可能补一条晚到的 ACK（0x0012）：配对记录只认它，别丢。
+            // 会话已经出结果，但手机还可能补一条晚到的 ACK（0x0012）：这是配对确认的快路径（主路径是
+            // 会话跑进数据通道，见 [onDataChannelEntered]），别丢。
             if (authenticator?.hasPendingPairing != true) return emptyList()
             return try {
                 framer.feed(bytes, offset, length).flatMap { onLateAck(it) }
@@ -90,7 +100,8 @@ class HiCarAuthSession(
             val actions = ArrayList<HiCarAuthAction>()
             for (message in framer.feed(bytes, offset, length)) {
                 if (isFinished) {
-                    // 交换阶段就出成功结果了，手机随后还可能补一条 ACK（0x0012）：配对记录靠它落库，别丢。
+                    // 交换阶段就出成功结果了，手机随后还可能补一条 ACK（0x0012）：当配对确认的快路径处理，
+                    // 主路径是会话跑进数据通道，别丢。
                     if (authenticator?.hasPendingPairing == true) actions += onLateAck(message)
                     break
                 }
@@ -106,23 +117,57 @@ class HiCarAuthSession(
     /**
      * 认证 TCP 被关闭时调用。
      *
-     * 会话还没结束就按失败处理。已经认证成功的关闭**不算**配对确认：手机把认证子通道关掉时，可能还没
-     * 把车机公钥存下来（实测这种情况下一次免码回连会被手机以 errorCode=17 拒掉）。
-     * 配对记录只在手机回 AUTH_ACK（0x0012）时写库，见 [KotlinAccessoryAuthenticator.confirmPairing]；
-     * 这里只把「还挂着一台没等到 ACK 的配对」说出来，方便排查。
+     * 会话还没跑完就关掉按失败处理。认证已经跑完的关闭**不算**配对确认，也不算失败：手机把认证子通道关掉时，
+     * 可能还没把车机公钥存下来（实测这种情况下一次免码回连会被手机以 errorCode=17 拒掉）。
+     * 配对记录写不写库不看这条子通道关不关，而看会话有没有跑进数据通道，见 [onDataChannelEntered]；
+     * 这里只把「还挂着一台没确认的配对」说出来，方便排查。
      */
     fun onConnectionClosed(): List<HiCarAuthAction> {
         connectionClosed = true
         val auth = authenticator
         if (isFinished) {
             if (auth != null && !framer.hasPendingData && auth.hasPendingPairing) {
-                return listOf(HiCarAuthAction.Note("手机关掉了认证子通道，但没有回 AUTH_ACK（0x0012）：这次不算配对确认，本机不写配对记录"))
+                return listOf(
+                    HiCarAuthAction.Note(
+                        "手机关掉了认证子通道：配对记录还没写，等会话真跑进数据通道才写" +
+                            "（实机上手机就是关完认证子通道才来谈数据通道）。要是这次后面没跑起来，它下次按免码回连来时" +
+                            "本机没有它的记录，界面直接给二维码 + 配对码",
+                    ),
+                )
             }
             return emptyList()
         }
         isFinished = true
         // 没跑完的会话不写库：手机那边很可能没存下车机公钥，写了下次免码回连就会被手机以 errorCode=17 拒掉。
         return listOf(HiCarAuthAction.Failed(AuthFailure.ConnectionClosed(framer.hasPendingData)))
+    }
+
+    /**
+     * 会话已经跑进数据通道（手机认可车机给的数据通道、开始组网）：到这一步这次配对才算成立，写库。
+     *
+     * 为什么不再死等 AUTH_ACK（0x0012）：2026-12-09 的实机日志里，手机把认证子通道一关就当认证完成，
+     * 全过程一条 0x0012 都没发过（PIN 配对那次统计收到 0x0012 是 0 次）。0.3.17 卡死在这个条件上，
+     * 配对记录从不落库，下一次免码回连被自己那句「没有配对过的手机」拦死。改用数据通道这个更强的信号：
+     * 手机愿意跟车机组网，说明它已经把车机公钥存下来了。
+     *
+     * 防护照旧：认证没成功（[succeeded] 为假，含没跑完就被关掉）、或者会话根本没进数据通道（没人调这个方法）
+     * 时一律不写库，免得出现「车机自认已配对、手机没存」的下一次 Peer(17)。注意**不能**再拿
+     * [connectionClosed] 当前置条件：手机关掉认证子通道之后才谈数据通道，那样等于又把路堵死。
+     */
+    fun onDataChannelEntered(): List<HiCarAuthAction> {
+        val auth = authenticator ?: return emptyList()
+        if (!succeeded) return emptyList()
+        val actions = ArrayList<HiCarAuthAction>(1)
+        if (auth.hasPendingPairing) {
+            actions += if (auth.confirmPairing()) {
+                HiCarAuthAction.Note("会话已进入数据通道：本次配对确认，配对记录已写入")
+            } else {
+                HiCarAuthAction.Note("会话已进入数据通道，但配对记录没写进库：本次按没配对处理，下次请手机端删掉这台车机再重配")
+            }
+        }
+        // 这次是完整成功的（免码回连也一样）：「待重配」标记到这里才清，见 [AccessoryAuthenticator.noteFullyConnected]。
+        auth.noteFullyConnected()
+        return actions
     }
 
     /** 认证业务消息（`oper_type=3`）里的一条认证库消息，成功后晚到的那条 ACK 走这里。 */
@@ -280,6 +325,7 @@ class HiCarAuthSession(
                 is AccessoryAction.Progress -> Unit
                 is AccessoryAction.Succeeded -> {
                     isFinished = true
+                    succeeded = true
                     actions += HiCarAuthAction.Succeeded(action.sessionKey, handshake!!.deviceId, mode!!, handshake!!.version)
                 }
                 is AccessoryAction.Failed -> {

@@ -601,7 +601,12 @@ class ReceiverSession internal constructor(
                 DmsdpAction.CloseAudioTransport -> closeAudio(out)
                 DmsdpAction.OpenMicListener -> openMicListener(out)
                 DmsdpAction.CloseMicTransport -> closeMic(out)
-                is DmsdpEvent.EncryptionEnabled -> out.add(SessionEvent.DeviceSessionReady(o.keepAliveMode))
+                is DmsdpEvent.EncryptionEnabled -> {
+                    // 有线同样不认 AUTH_ACK：手机开到业务通道、加密握上手，说明它已经把车机公钥存下来了，
+                    // 配对记录在这时落库（和无线那侧的「进数据通道」是同一个信号）。
+                    auth?.let { handleAuth(it.onDataChannelEntered(), out) }
+                    out.add(SessionEvent.DeviceSessionReady(o.keepAliveMode))
+                }
                 is DmsdpEvent.KeepAliveTimeout -> finish(EndReason.KeepAliveTimeout(o.mode), out)
                 is DmsdpEvent.DisplayPortAnnounced -> beginHiSight(o.port, out)
                 is DmsdpEvent.ServiceStatusChanged -> {

@@ -373,7 +373,8 @@ class WirelessReceiverSession internal constructor(
                 if (authSucceeded) {
                     diag(SessionLayer.SESSION, "认证子通道被手机关闭（认证已完成）", out)
                 }
-                // 认证子通道的关闭不写配对记录：只有手机回 AUTH_ACK（0x0012）才算确认，见 onConnectionClosed。
+                // 认证子通道被关掉只是正常流程的一步（就是手机在说“认证完事了”），不写配对记录：
+                // 记录等会话真跑进数据通道（见 acceptDataChannel 里的 onDataChannelEntered）才落库。
                 handleAuth(call(WirelessStep.AUTH) { checkNotNull(auth).onConnectionClosed() }, nowMillis, out)
             }
             network -> {
@@ -759,6 +760,9 @@ class WirelessReceiverSession internal constructor(
         negotiatedFrequency = frequency
         val layer = checkNotNull(nearby)
         handleBluetooth(call(WirelessStep.NEGOTIATION) { layer.acceptDataChannel(request, frequency) }, nowMillis, out)
+        // 手机认可了车机给的数据通道、开始组网：走到这一步它已经把车机公钥存下来了，配对记录在这时落库。
+        // 手机实机压根不发 AUTH_ACK（0x0012），只等 ACK 会让配对记录永远写不进去（0.3.17 的重连不稳定）。
+        if (!ended) auth?.let { handleAuth(it.onDataChannelEntered(), nowMillis, out) }
     }
 
     private fun refuse(

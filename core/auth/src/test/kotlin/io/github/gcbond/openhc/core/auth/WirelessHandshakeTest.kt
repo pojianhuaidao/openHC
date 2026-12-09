@@ -72,8 +72,8 @@ class WirelessHandshakeTest {
         pairing.feed(bytes(handshake(hasPin = true, usb = false)))
         for (m in Vectors.phoneMessages("pair")) pairing.feed(bytes(phoneEnvelope(3, m)))
         assertTrue(pairing.isFinished)
-        // 配对记录只认手机回的 AUTH_ACK（0x0012）：这里补一条，模拟手机确认。
-        pairing.feed(bytes(phoneEnvelope(3, "{\"message\":18}")))
+        // 实机上手机不发 AUTH_ACK（0x0012）：配对记录挂在「会话跑进数据通道」这一步。
+        pairing.onDataChannelEntered()
 
         val s = wirelessSession(store, Vectors.string(Vectors.scenario("sts"), "carSeed"))
         val first = s.feed(bytes(handshake(hasPin = false, usb = false)))

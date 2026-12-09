@@ -61,11 +61,16 @@ class ReconnectPendingTest {
     }
 
     @Test
-    fun reconnectSuccessClearsTheMark() {
+    fun authSuccessAloneKeepsTheMark() {
         val store = pairedStore()
         store.markReconnectPending(service, phoneA)
         store.noteConnected(service, phoneA)
-        assertFalse(store.isReconnectPending(service, phoneA), "重新配上了就不该再标待重配")
+        assertTrue(
+            store.isReconnectPending(service, phoneA),
+            "只跑完认证不算数：后面 P2P、投屏还可能失败，标记得留着，别让提示闪一下就没了",
+        )
+        store.clearReconnectPending(service, phoneA)
+        assertFalse(store.isReconnectPending(service, phoneA), "会话真进了数据通道（或重配成功）才清标记")
         assertEquals(2, FileTrustStore.open(dir).trustedPeerCount)
     }
 

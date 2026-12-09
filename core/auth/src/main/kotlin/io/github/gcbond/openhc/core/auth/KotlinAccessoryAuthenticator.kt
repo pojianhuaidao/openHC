@@ -87,7 +87,7 @@ class KotlinAccessoryAuthenticator(
      */
     private val trustedPeer: TrustedPeer?
 
-    /** 交换阶段算出来的配对结果：只有手机回 AUTH_ACK（0x0012）才算确认、才写库。 */
+    /** 交换阶段算出来的配对结果：等会话进数据通道（或手机回 AUTH_ACK）才确认落库，见 [confirmPairing]。 */
     private var pendingPairing: TrustedPeer? = null
 
     override var isFinished: Boolean = false
@@ -309,7 +309,7 @@ class KotlinAccessoryAuthenticator(
         is Parsed.StsStart -> sts!!.startResponse(parsed.request)
         is Parsed.StsEnd -> sts!!.endResponse(parsed.request).also {
             sessionKey = sts!!.serviceKey.copyOf()
-            // 手机回了 ACK（AUTH_ACK）：这就是它对本次配对的确认，配对记录在这里落库。
+            // 手机回了 ACK（AUTH_ACK）：这条只是顺手的快路径，主路径是会话跑进数据通道（见 confirmPairing）。
             // 写不进去就按本次没配对处理并回错误通知，别让手机以为配对成功。
             if (pendingPairing != null && !confirmPairing()) throw HcFailure(HcError.SAVE_LTPK_FAILED)
             // 免码回连也走这条：顺手记一下这台手机的最后连接时间（失败不影响认证）。
@@ -332,9 +332,10 @@ class KotlinAccessoryAuthenticator(
         } catch (e: IllegalArgumentException) {
             throw HcFailure(HcError.SAVE_LTPK_FAILED)
         }
-        // 这里先不写库：交换成功只说明两边算出了同一把密钥，手机要等会话跑完才把车机公钥存下来。
+        // 这里先不写库：交换成功只说明两边算出了同一把密钥，手机要等会话跑起来才把车机公钥存下来。
         // 早写会出现「车机自认已配对、手机没存下车机公钥」，下次免码回连被手机以 errorCode=17 拒掉。
-        // 所以先记着，只等手机回 AUTH_ACK（0x0012）才落库，见 [confirmPairing]；关认证子通道不算确认。
+        // 所以先把配对结果记着，等会话真的进了数据通道再落库（[confirmPairing]，调用点是
+        // HiCarAuthSession.onDataChannelEntered）；手机回 AUTH_ACK（0x0012）时也顺手落库。
         pendingPairing = peer
         return result.response
     }
@@ -342,11 +343,15 @@ class KotlinAccessoryAuthenticator(
     override val hasPendingPairing: Boolean get() = pendingPairing != null
 
     /**
-     * 手机侧确认配对后把配对记录写库，返回是否真的写了。
+     * 把待确认的配对结果写库，返回是否真的写了。
      *
-     * 只有手机回 AUTH_ACK（0x0012）才算确认，调用点只有 ACK 这一条路：交换成功、认证成功以后手机把
-     * 认证子通道关掉，都可能发生在它还没存下车机公钥之前（实测下一次免码回连会被手机以 errorCode=17
-     * 拒掉），所以关闭不再算确认。没有确认的会话不写库，这台手机下次按免码回连来时本机没有记录，
+     * 调用点有两处，都发生在「手机已经把车机公钥存下来」之后：
+     * 1. 会话跑进数据通道（`HiCarAuthSession.onDataChannelEntered`）——主路径。实机手机压根不发
+     *    AUTH_ACK（0x0012），只靠 2 会把配对记录永远卡住（0.3.17 的重连不稳定就是这么来的）；
+     * 2. 手机真回了 AUTH_ACK（0x0012）——顺手落库，跳过数据通道那一步。
+     *
+     * 认证子通道关掉本身不算确认：那可能发生在手机存下车机公钥之前（实测下一次免码回连会被手机以
+     * errorCode=17 拒掉）。所以没被确认过的会话不写库，这台手机下次按免码回连来时本机没有记录，
      * 按未信任给二维码 + 配对码重新配对。
      */
     override fun confirmPairing(): Boolean {
@@ -362,6 +367,17 @@ class KotlinAccessoryAuthenticator(
             // 写不进去：本次按没配对处理，手机下次来还是走输码配对。
             false
         }
+    }
+
+    /**
+     * 会话真的跑进数据通道了：这台手机这次是完整成功的，免码回连留下的「待重配」标记到这里才清。
+     *
+     * 不能在认证成功（`Parsed.StsEnd`）就清：那时只是算出会话密钥，后面 P2P、投屏还可能失败，
+     * 标一清，界面上「先在手机上删掉这台车机再重配」的提示就闪一下没了，用户根本抓不住。
+     */
+    override fun noteFullyConnected() {
+        runCatching { trustStore.clearReconnectPending(serviceId, peerId) }
+        runCatching { trustStore.noteConnected(serviceId, peerId) }
     }
 
     /**
