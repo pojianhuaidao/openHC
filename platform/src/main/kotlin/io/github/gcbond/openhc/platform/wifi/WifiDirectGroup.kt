@@ -132,6 +132,14 @@ class WifiDirectGroupOwner(
     /** 「读不到组信息、按网卡地址确认」已经记过一笔。 */
     private var hiddenInfoNoted = false
 
+    /**
+     * 系统定位开关关着时记下的那句提示（安卓 8～12 上建直连组要定位打开）。
+     *
+     * 不在这里直接判死：定位关着不一定每个 ROM 都拦，能连的不能因为这句提示就不连。但一路都建不起来时，
+     * 这句话要进最后的失败原因，否则用户只看到「试过的频率都没建成」，最可能的原因反而藏在日志里。
+     */
+    private var locationHint: String? = null
+
     override fun start() {
         handler.post { begin() }
     }
@@ -171,6 +179,7 @@ class WifiDirectGroupOwner(
                     "先在车机设置里打开 WiFi，再点一次开始",
             )
         }
+        checkLocation()
         val station = stationFrequency()
         plan = if (legacy) DirectGroupRules.pinnedPlan(station, fiveGhzSupported()) else DirectGroupRules.plan(station)
         log(
@@ -201,9 +210,29 @@ class WifiDirectGroupOwner(
         }
     }
 
+    /**
+     * 安卓 8～12 上建直连组要求系统定位开关打开（这些版本上 WiFi 直连被当成位置相关能力）。开关关着时
+     * 系统多数情况下只会让建组一路失败，不给明确原因，所以这里先记一句提示，一路失败时带进失败原因。
+     *
+     * 只记不拦：个别 ROM 关着定位也能建组，能连的不能因为这句提示就不连。
+     * 安卓 13 起改为「附近的 WiFi 设备」权限，与定位开关无关，不再提示。
+     */
+    private fun checkLocation() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || Build.VERSION.SDK_INT > Build.VERSION_CODES.S_V2) return
+        val enabled = WifiStatus.read(app).locationEnabled ?: return
+        if (enabled) return
+        locationHint = "系统定位开关关着（安卓 8～12 上建直连组要它打开）"
+        log("$locationHint；先照常试，真要一路都建不起来，先去车机设置里把定位打开再点一次开始")
+    }
+
     private fun attempt(i: Int) {
         if (stopped) return
-        if (i >= plan.size) return fail("试过的频率都没建成直连组（经过见日志）")
+        if (i >= plan.size) {
+            return fail(
+                "试过的频率都没建成直连组（经过见日志）" +
+                    locationHint?.let { "；另外$it，可以先打开定位再点一次开始" }.orEmpty(),
+            )
+        }
         val m = manager ?: return fail("WiFi 直连服务没了")
         val ch = channel ?: return fail("WiFi 直连服务没了")
         index = i
@@ -249,6 +278,14 @@ class WifiDirectGroupOwner(
             log("这台车机的系统不支持按指定频率建组（${describe(e)}），改为交给系统定")
             plan = plan.take(i) + listOf<Int?>(null)
             handler.post { attempt(i) }
+        } catch (e: RuntimeException) {
+            // 定制 ROM（6315/7862 这批 UMS512 车机常见）上按配置建组的接口不保证真实现：会抛
+            // UnsupportedOperationException / NullPointerException 之类的运行时异常。以前这里只兜了
+            // SecurityException / IllegalArgumentException / IllegalStateException，别的一路打穿工作线程，
+            // 建组流程静默死掉，日志里连「换下一个」都没有，表现出来就是「点了开始连接一直连不上」。
+            // 和安卓 6～9 那条老链路对齐：记一笔、换下一个频率。
+            log("按 ${label(frequency)} 建组出错（${describe(e)}），换下一个")
+            next()
         }
     }
 
