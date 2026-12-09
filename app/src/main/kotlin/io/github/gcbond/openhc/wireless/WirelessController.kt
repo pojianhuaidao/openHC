@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import io.github.gcbond.openhc.IdentityLoader
 import io.github.gcbond.openhc.HiCarApp
 import io.github.gcbond.openhc.audio.AudioOutput
+import io.github.gcbond.openhc.audio.MicPermission
 import io.github.gcbond.openhc.connection.BluetoothAddressPolicy
 import io.github.gcbond.openhc.connection.BluetoothSource
 import io.github.gcbond.openhc.connection.CarHome
@@ -848,6 +849,9 @@ class WirelessController(
         Log.i(TAG, "画布 ${display.width}x${display.height}（全屏${if (fullScreen) "开" else "关"}）")
         val clarity = ClarityPreferences(app).clarity
         val audio = AudioPreferences(app).toSettings()
+        // 无线这条路以前根本不给麦克风：不声明 mic1，手机就用它自己的麦克风采上行，车内远场又小又飘。
+        val micGranted = MicPermission.granted(app)
+        val mic = AudioPreferences(app).micSettings(micGranted)
         val beacon = if (kind == Kind.RECONNECT) null else beaconPlan(kind, adapter)
         if (kind == Kind.AUTO && beacon == null) {
             return blocked(kind, WirelessNotice.StartFailed("发不了 BLE 广播"), AutoHold.ADVERTISING_UNSUPPORTED)
@@ -865,10 +869,17 @@ class WirelessController(
                 mediaKeyInput = MediaKeyPreferences(app).enabled,
                 timeouts = WirelessNetworkPlan.timeouts(),
                 audio = audio,
+                mic = mic,
             )
         } catch (e: IllegalArgumentException) {
             return blocked(kind, WirelessNotice.StartFailed("配置不合法：${e.message}"), AutoHold.START_FAILED)
         }
+        Log.i(TAG, "声音设置：${audio ?: "关（不声明扬声器）"}")
+        Log.i(
+            TAG,
+            "麦克风设置：" +
+                (mic?.toString() ?: if (micGranted) "关（设置里关了，不声明麦克风）" else "不声明（没有录音权限）"),
+        )
         if (!requestForeground()) {
             return blocked(kind, WirelessNotice.StartFailed(FOREGROUND_FAILED), AutoHold.FOREGROUND_UNAVAILABLE)
         }

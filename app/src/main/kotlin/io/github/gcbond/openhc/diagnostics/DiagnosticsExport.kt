@@ -9,6 +9,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import io.github.gcbond.openhc.BuildConfig
 import io.github.gcbond.openhc.IdentityLoader
+import io.github.gcbond.openhc.audio.MicPermission
 import io.github.gcbond.openhc.connection.DeviceInfo
 import io.github.gcbond.openhc.connection.UsbAutoConnect
 import io.github.gcbond.openhc.identity.BuildStamp
@@ -16,6 +17,7 @@ import io.github.gcbond.openhc.platform.wifi.HotspotProbe
 import io.github.gcbond.openhc.platform.wifi.LocalHotspotRules
 import io.github.gcbond.openhc.platform.wifi.SoftApConfigReader
 import io.github.gcbond.openhc.settings.AppSettings
+import io.github.gcbond.openhc.settings.AudioPreferences
 import io.github.gcbond.openhc.settings.WirelessPreferences
 import io.github.gcbond.openhc.startup.BootStart
 import io.github.gcbond.openhc.wireless.WirelessPermissions
@@ -153,7 +155,26 @@ internal object DiagnosticsExport {
             "开机自动打开" to yesNo(BootStart.isEnabled(app)),
             "悬浮窗权限" to yesNo(BootStart.canDrawOverlays(app)),
             "无线缺的权限" to if (missing.isEmpty()) "无" else missing.joinToString("、") { it.substringAfterLast('.') },
+            "麦克风（上行）" to micFact(app),
         )
+    }
+
+    /**
+     * 上行麦克风：开关、录音权限、这次会不会声明 `mic1`。
+     * 对方说「声音小、有呼呼风声、时大时小」时先看这一行：不声明 `mic1` 就是手机自己在采，
+     * 车里远场加上手机侧自动增益，听感必然是又小又飘。
+     */
+    private fun micFact(app: Context): String {
+        val prefs = AudioPreferences(app)
+        val granted = MicPermission.granted(app)
+        val declared = prefs.micEnabled && granted
+        val profile = when {
+            !declared -> "—"
+            prefs.micDeclareProfile -> "PCM_16K_MONO（挂 2102）"
+            else -> "按手机默认（不挂 2102）"
+        }
+        return "开关 ${if (prefs.micEnabled) "开" else "关"}，录音权限 ${if (granted) "有" else "没有"}，" +
+            "声明 mic1 ${if (declared) "会" else "不会"}，能力 $profile"
     }
 
     /**

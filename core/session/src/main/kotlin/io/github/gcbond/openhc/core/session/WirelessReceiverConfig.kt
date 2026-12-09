@@ -48,6 +48,12 @@ class WirelessReceiverConfig(
     val timeouts: WirelessTimeouts = WirelessTimeouts(),
     /** WiFi 阶段是否声明扬声器，规则与有线的 [ReceiverConfig.audio] 相同；null（默认）不声明。 */
     val audio: AudioSettings? = null,
+    /**
+     * WiFi 阶段是否声明车机麦克风（`mic1`），规则与有线的 [ReceiverConfig.mic] 相同；null（默认）不声明。
+     * 不声明时手机按自己的麦克风采上行——车内远场采集音量低、气流噪声大且手机侧增益会来回动，对方听起来就是
+     * 「声音小、有呼呼风声、时大时小」。要用车机麦克风上楼必须在这里透传。
+     */
+    val mic: MicSettings? = null,
 ) {
     /** 本机 deviceId（64 位大写十六进制），与有线同一算法。 */
     val deviceId: String
@@ -88,6 +94,7 @@ class WirelessReceiverConfig(
         keyInput = keyInput,
         mediaKeyInput = mediaKeyInput,
         audio = audio,
+        mic = mic,
     )
 
     internal fun authConfig(pinCode: String): HiCarAuthConfig =

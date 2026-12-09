@@ -181,7 +181,8 @@ sealed class DmsdpEvent : DmsdpOutput {
 
     /** 手机请求服务列表（命令 104），[answeredServiceIds] 是这次回了 102 的本机服务。 */
     class ServicesRequested(val mask: Long, val answeredServiceIds: List<String>) : DmsdpEvent() {
-        override fun toString() = "ServicesRequested(mask=0x${java.lang.Long.toHexString(mask)}, 回应 ${answeredServiceIds.size} 个)"
+        override fun toString() = "ServicesRequested(mask=0x${java.lang.Long.toHexString(mask)}, 回应 ${answeredServiceIds.size} 个" +
+            (if (answeredServiceIds.isEmpty()) "" else "：${answeredServiceIds.joinToString("、")}") + ")"
     }
 
     /** 服务状态通知（命令 103），不需要应答。[action] 的取值含义未确认，原样交出。 */

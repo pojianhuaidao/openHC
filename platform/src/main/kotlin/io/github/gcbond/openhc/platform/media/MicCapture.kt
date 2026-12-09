@@ -58,7 +58,8 @@ class MicCapture(
             val noiseSuppressor: Boolean?,
         ) : Event() {
             override fun toString() = "麦克风开好：音源 $source，采 ${captureRate}Hz 单声道，缓冲 $bufferBytes 字节，" +
-                "回声消除 ${effect(echoCanceler)}，降噪 ${effect(noiseSuppressor)}"
+                "回声消除 ${effect(echoCanceler)}，降噪 ${effect(noiseSuppressor)}，" +
+                "上行整形 高通 ${UplinkShaper.CUTOFF_HZ.toInt()}Hz + 固定增益 ${UplinkShaper.GAIN_DB}dB"
         }
 
         class OpenFailed(val reason: String) : Event() {
@@ -234,6 +235,8 @@ class MicCapture(
         val inputFrames = captureRate / CHUNKS_PER_SECOND
         val input = ShortArray(inputFrames)
         val resampler = if (captureRate != format.sampleRate) PcmResampler(captureRate, format.sampleRate) else null
+        // 整形在采集采样率上做，之后才重采样：先滤掉低频噪声再降采样，避免噪声折叠进语音频段。
+        val shaper = UplinkShaper(captureRate)
         val converted = ShortArray(resampler?.maxOutputFrames(inputFrames) ?: inputFrames)
         val chunkFrames = format.chunkFrames
         // 重采样后每次产出的帧数不固定，攒够 20ms 再交出。
@@ -258,6 +261,7 @@ class MicCapture(
                 continue
             }
             if (n == 0) continue
+            shaper.settle(input, n)
             val produced = resampler?.process(input, n, converted) ?: n
             System.arraycopy(if (resampler != null) converted else input, 0, pending, pendingFrames, produced)
             pendingFrames += produced
@@ -289,6 +293,51 @@ class MicCapture(
             }
         }
         listener.onEvent(Event.Stopped(chunks, readErrors, sinkErrors, peak, silent))
+    }
+
+    /**
+     * 上行整形：一阶高通滤掉车机内气流、空调、发动机的低频「呼呼」声，再给固定增益并按峰值限幅把响度抬起来。
+     *
+     * 只用采样率和纯算术，不读任何厂商音频参数、不改音源选择，6315（Android 10）与 7870（Android 13）走同一段代码，
+     * 所以 7862 那批车机现有的语音表现不会因为这次改动而回退。
+     *
+     * 刻意不用平台的 AutomaticGainControl：它随环境噪声来回改增益，对方听起来正是「时大时小」。这里用固定增益加硬限幅，
+     * 响度稳定，极端音量下可能轻微削顶，比音量忽大忽小更容易接受。
+     */
+    private class UplinkShaper(sampleRate: Int) {
+        /** 一阶高通系数 `RC / (RC + dt)`，RC 由截止频率和采样率算出。 */
+        private val alpha: Float = run {
+            val rc = 1.0f / (2.0f * Math.PI.toFloat() * CUTOFF_HZ)
+            val dt = 1.0f / sampleRate.toFloat()
+            rc / (rc + dt)
+        }
+        private var lastIn = 0.0f
+        private var lastOut = 0.0f
+
+        /** 就地处理前 [frames] 个采样。 */
+        fun settle(samples: ShortArray, frames: Int) {
+            for (i in 0 until frames) {
+                val x = samples[i].toFloat()
+                val y = alpha * (lastOut + x - lastIn)
+                lastIn = x
+                lastOut = y
+                val amplified = y * GAIN
+                val limited = if (amplified > MAX_LEVEL) MAX_LEVEL else if (amplified < -MAX_LEVEL) -MAX_LEVEL else amplified
+                samples[i] = limited.toInt().toShort()
+            }
+        }
+
+        companion object {
+            /** 高通截止：车内气流与机械噪声集中在 200Hz 以下，人声基频基本在它之上。 */
+            internal const val CUTOFF_HZ = 120.0f
+
+            /** 固定增益：2 倍约 +6dB。对方反馈音量偏小，响度就抬在这一步。 */
+            const val GAIN = 2.0f
+            const val GAIN_DB = 6
+
+            /** 限幅留一点余量，避免削平后出刺耳谐波。 */
+            private const val MAX_LEVEL = 32_000.0f
+        }
     }
 
     private fun peakOf(samples: ShortArray, frames: Int): Int {
