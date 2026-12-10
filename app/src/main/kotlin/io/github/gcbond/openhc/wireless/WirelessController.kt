@@ -1711,7 +1711,7 @@ class WirelessController(
         refreshIdleStatus("上一次连接结束")
         // 0.3.24：状态刷新之后再核对一次——入口打开那次读到的界面状态可能还没更新，这条才是用户真正看到的。
         if (reason is WirelessEndReason.AuthFailed && reason.failure.isStalePairingRejected) {
-            Log.i(TAG, "补配对入口打开后界面提示：${pairingHintFact(stalePairing = true)}")
+            Log.i(TAG, "补配对入口打开后界面提示：${pairingHintFact(staleByReason = true)}")
         }
     }
 
