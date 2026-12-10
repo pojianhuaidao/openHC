@@ -161,8 +161,9 @@ interface TrustStore {
     /**
      * 这条配对记录最后一次被对端真机确认过的时刻（墙钟毫秒）。默认实现返回 null。
      *
-     * 「真机确认」只认两种证据：对端回了 AUTH_ACK（0x0012），或免码回连（STS）跑通。
-     * 会话进数据通道不算证据——实测手机在存下车机公钥之前就把认证子通道关了。
+     * 「真机确认」0.3.23 起只认一种证据：会话真的跑进数据通道（见 [AccessoryAuthenticator.noteFullyConnected]）。
+     * 0x0012 AUTH_ACK 在本链路实测从不出现，只能算「写库确认」；只有写库时间、没有确认时间的记录
+     * 一律按「未配对」处理，不再发免码回连。
      */
     fun pairingVerifiedAt(serviceId: ServiceId, authId: ByteArray): Long? = null
 
@@ -241,7 +242,10 @@ class InMemoryTrustStore(initial: TrustStoreSnapshot = TrustStoreSnapshot.EMPTY)
     @Synchronized
     override fun removePeer(serviceId: ServiceId, authId: ByteArray): Boolean {
         val removed = peers.removeAll { it.matches(serviceId, authId) }
-        reconnectPending.remove(authId.toHex())
+        val hex = authId.toHex()
+        reconnectPending.remove(hex)
+        pairingWritten.remove(hex)
+        pairingVerified.remove(hex)
         return removed
     }
 
@@ -257,6 +261,37 @@ class InMemoryTrustStore(initial: TrustStoreSnapshot = TrustStoreSnapshot.EMPTY)
     @Synchronized
     override fun clearReconnectPending(serviceId: ServiceId, authId: ByteArray) {
         reconnectPending.remove(authId.toHex())
+    }
+
+    // ------------------------------------------------------------ 配对记录的时间戳（0.3.22 起）
+
+    /** 配对记录的写入时刻（authId 十六进制 → 墙钟毫秒），删记录时一并清掉。 */
+    private val pairingWritten = HashMap<String, Long>()
+
+    /** 配对记录被真机确认的时刻；缺席表示只写过库、还没被真机确认过。 */
+    private val pairingVerified = LinkedHashMap<String, Long>()
+
+    @Synchronized
+    override fun pairingWrittenAt(serviceId: ServiceId, authId: ByteArray): Long? = pairingWritten[authId.toHex()]
+
+    @Synchronized
+    override fun pairingVerifiedAt(serviceId: ServiceId, authId: ByteArray): Long? = pairingVerified[authId.toHex()]
+
+    @Synchronized
+    override fun markPairingWritten(serviceId: ServiceId, authId: ByteArray, wallClockMillis: Long) {
+        pairingWritten[authId.toHex()] = wallClockMillis
+    }
+
+    @Synchronized
+    override fun markPairingVerified(serviceId: ServiceId, authId: ByteArray, wallClockMillis: Long) {
+        val hex = authId.toHex()
+        if (!pairingWritten.containsKey(hex)) pairingWritten[hex] = wallClockMillis
+        pairingVerified[hex] = wallClockMillis
+    }
+
+    @Synchronized
+    override fun clearPairingVerified(serviceId: ServiceId, authId: ByteArray) {
+        pairingVerified.remove(authId.toHex())
     }
 
 

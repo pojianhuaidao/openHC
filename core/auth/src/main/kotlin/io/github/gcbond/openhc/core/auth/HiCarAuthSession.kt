@@ -129,7 +129,7 @@ class HiCarAuthSession(
             if (auth != null && !framer.hasPendingData && auth.hasPendingPairing) {
                 return listOf(
                     HiCarAuthAction.Note(
-                        "配对写库还没被真机确认，本次会话已结束。" +
+                        "配对记录还没写：写库之后还没被真机确认过，本次会话已结束。" +
                             "请在手机上删除本车机后重新扫码或输码，走一次完整配对。",
                     ),
                 )
@@ -162,9 +162,9 @@ class HiCarAuthSession(
             // 0.3.23：把回读公钥 / 写库结果的人话细节一并落到日志里，便于自证
             val detail = auth.pairingDetail
             actions += if (confirmed) {
-                HiCarAuthAction.Note("配对写库完成" + (detail?.let { "：$it" } ?: ""))
+                HiCarAuthAction.Note("配对记录已写入" + (detail?.let { "（$it）" } ?: ""))
             } else {
-                HiCarAuthAction.Note("配对写库失败" + (detail?.let { "：$it" } ?: ""))
+                HiCarAuthAction.Note("配对记录没写入" + (detail?.let { "（$it）" } ?: ""))
             }
         }
         // 这次是完整成功的（免码回连也一样）：「待重配」标记到这里才清，见 [AccessoryAuthenticator.noteFullyConnected]。
