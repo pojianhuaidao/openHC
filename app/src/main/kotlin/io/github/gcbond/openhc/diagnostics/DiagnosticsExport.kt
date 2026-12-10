@@ -1,6 +1,8 @@
 package io.github.gcbond.openhc.diagnostics
 
+import android.Manifest
 import android.annotation.TargetApi
+import android.bluetooth.BluetoothManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
@@ -19,6 +21,7 @@ import io.github.gcbond.openhc.platform.wifi.SoftApConfigReader
 import io.github.gcbond.openhc.settings.AppSettings
 import io.github.gcbond.openhc.settings.AudioPreferences
 import io.github.gcbond.openhc.settings.WirelessPreferences
+import io.github.gcbond.openhc.trust.FileTrustStore
 import io.github.gcbond.openhc.startup.BootStart
 import io.github.gcbond.openhc.wireless.WirelessPermissions
 import java.io.File
@@ -134,6 +137,12 @@ internal object DiagnosticsExport {
             "HiCar" to "${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}，${BuildConfig.BUILD_TYPE}）",
             "系统" to "Android ${Build.VERSION.RELEASE}（API $sdk）",
             "车机" to "${Build.MANUFACTURER} / ${Build.BRAND} / ${Build.MODEL}（${Build.DEVICE}，${Build.HARDWARE}）",
+            // 0.3.22：单列 Build.MODEL。同一厂商的多个车型共用一个 brand 串，排查「这是哪台车」只看上面那行不好分辨。
+            "车机型号" to Build.MODEL,
+            // 0.3.22：手机在蓝牙列表里看到的名字就是它，补配对广播（0x180F，带设备名）带的也是它。
+            "车机蓝牙名称" to adapterNameFact(app),
+            "BLUETOOTH_CONNECT 权限" to permissionFact(app, Manifest.permission.BLUETOOTH_CONNECT),
+            "BLUETOOTH_ADVERTISE 权限" to permissionFact(app, Manifest.permission.BLUETOOTH_ADVERTISE),
             "固件" to Build.DISPLAY,
             "屏幕" to "${metrics.widthPixels}x${metrics.heightPixels}，${metrics.densityDpi} dpi",
             "界面大小" to "${AppSettings(app).uiScalePercent}%",
@@ -156,8 +165,59 @@ internal object DiagnosticsExport {
             "悬浮窗权限" to yesNo(BootStart.canDrawOverlays(app)),
             "无线缺的权限" to if (missing.isEmpty()) "无" else missing.joinToString("、") { it.substringAfterLast('.') },
             "麦克风（上行）" to micFact(app),
+            // 0.3.22：0x8080 / errorCode=17 的直接对照数据（对端 id 前 16 位、写库时刻、真机确认时刻、是否待重配）。
+            "配对记录（0x8080 排查）" to pairingFact(app),
         )
     }
+
+    /**
+     * 0.3.22：车机蓝牙名称的实际值。手机在蓝牙列表里看到的、补配对广播里带的就是它。
+     * 三种读不到的情况分开写清楚：没给 `BLUETOOTH_CONNECT`（安卓 12 起读名要权限）、蓝牙关着、本机没蓝牙。
+     */
+    private fun adapterNameFact(app: Context): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            app.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return "读不到（没给 BLUETOOTH_CONNECT）"
+        }
+        val manager = app.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val adapter = manager?.adapter ?: return "读不到（本机没有蓝牙）"
+        if (!adapter.isEnabled) return "读不到（蓝牙关着）"
+        return try {
+            val name = adapter.name
+            if (name.isNullOrEmpty()) "空（系统没给名字，蓝牙栈会用默认名）" else name
+        } catch (e: SecurityException) {
+            "读不到（SecurityException）"
+        }
+    }
+
+    /** 安卓 12 起蓝牙扫描/广播要单独授权；`BLUETOOTH_SCAN` 在 12 以下同样用不到，这里按版本直接写「不需要」。 */
+    private fun permissionFact(app: Context, permission: String): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return "不需要（安卓 12 以下）"
+        return yesNo(app.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED)
+    }
+
+    /**
+     * 0.3.22：信任库里每条配对记录的时间戳与待重配状态，只含对端 id 前 16 位，不含公钥。
+     * 读不出来（文件坏了、正被别人改）就说读不到，不影响整份导出。
+     */
+    private fun pairingFact(app: Context): String {
+        val store = runCatching {
+            FileTrustStore.open(File(app.noBackupFilesDir, TRUST_DIR))
+        }.getOrElse { return "读不到（${it.javaClass.simpleName}）" }
+        val facts = runCatching { store.pairingFacts() }.getOrElse { return "读不到（${it.javaClass.simpleName}）" }
+        if (facts.isEmpty()) return "0 台（本机没有这台手机的配对记录）"
+        return facts.joinToString("；") { fact ->
+            val written = fact.writtenAt?.let { clock(it) } ?: "无"
+            val verified = fact.verifiedAt?.let { clock(it) } ?: "无"
+            val state = if (fact.reconnectPending) "待重配" else "已信任"
+            "${fact.peerId.take(16)}：写库 $written，真机确认 $verified，$state"
+        }
+    }
+
+    /** 时间戳按导出文件的本地时间写法，方便和日志行、手机端日志直接对时。 */
+    private fun clock(millis: Long): String =
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(millis))
 
     /**
      * 上行麦克风：开关、录音权限、这次会不会声明 `mic1`。
@@ -204,6 +264,11 @@ internal object DiagnosticsExport {
     }
 
     private fun yesNo(value: Boolean) = if (value) "是" else "否"
+
+    private companion object {
+        /** 和 [io.github.gcbond.openhc.wireless.WirelessController] 里用的信任库目录同名（那边是 private，取不到）。 */
+        const val TRUST_DIR = "trust"
+    }
 
     private fun describe(e: Throwable): String = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
 }

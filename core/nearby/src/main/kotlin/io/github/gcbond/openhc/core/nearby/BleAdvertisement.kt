@@ -1,8 +1,8 @@
 package io.github.gcbond.openhc.core.nearby
 
 import io.github.gcbond.openhc.core.common.ByteWriter
-import io.github.gcbond.openhc.core.common.hexToBytes
 import io.github.gcbond.openhc.core.common.identity.HostIdentity
+import io.github.gcbond.openhc.core.common.toHex
 import java.util.UUID
 
 /**
@@ -92,16 +92,60 @@ object BleAdvertisement {
      */
     fun payload(host: HostIdentity, sequence: Int, options: Options = Options()): ByteArray {
         require(sequence in 0..0xFF) { "序列号要在 0..255 之间" }
+        // 0.3.22：两条发现通道（这条 BLE 广播、经典 carInfo）的车型编号只能从 HostIdentity 的同一处派生，
+        // 不许谁再各自拆一次字符串——拆错一位，手机就报「car model id len not equal 8」。
+        val modelId = host.modelIdBytes
+        val subModelId = host.subModelIdByte
+        check(modelId.size == 3) { "车型编号前 6 位应转成 3 字节，实际 ${modelId.size} 字节" }
+        check(subModelId.size == 1) { "车型子编号应转成 1 字节，实际 ${subModelId.size} 字节" }
         val out = ByteWriter(PAYLOAD_LENGTH + 4)
             .u8(VERSION)
             .u8(0x01)
             .u8(if (options.declareRandomAddress) ABILITY_RANDOM_ADDRESS else ABILITY_DEFAULT)
-            .u8(TAG_MODEL_ID).bytes(host.modelId.hexToBytes())
-            .u8(TAG_SUB_MODEL_ID).bytes(host.subModelId.hexToBytes())
+            .u8(TAG_MODEL_ID).bytes(modelId)
+            .u8(TAG_SUB_MODEL_ID).bytes(subModelId)
             .u8(TAG_SEQUENCE).u8(sequence)
         options.txPowerDbm?.let { out.u8(TAG_TX_POWER).u8(it and 0xFF) }
         if (options.declareRandomAddress) out.u8(TAG_RANDOM_ADDRESS).u8(0x01)
         return out.toByteArray()
+    }
+
+    /** 从载荷里按 tag 解出来的车型编号（诊断与自检用）。 */
+    data class ModelIds(val modelId: String, val subModelId: String) {
+        val fullModel: String get() = modelId + subModelId
+    }
+
+    /**
+     * 反向解析 [payload] 里的车型编号：手机就是这么按 tag 找的。
+     * 配置里写错一位（子编号写成 1 位、多写一位）时，这里解出来的 8 位编号就和配置对不上，诊断一眼看得出来。
+     *
+     * 解不出来返回 null。
+     */
+    fun readModelIds(payload: ByteArray): ModelIds? {
+        if (payload.size < 8) return null
+        // 前 3 字节是版本、固定 01、能力，之后都是 [tag][值]。
+        var i = 3
+        while (i < payload.size) {
+            val tag = payload[i].toInt() and 0xFF
+            i++
+            when (tag) {
+                TAG_MODEL_ID -> {
+                    if (i + 3 > payload.size) return null
+                    val model = payload.copyOfRange(i, i + 3).toHex(upperCase = true)
+                    i += 3
+                    // 子编号紧跟在车型编号后面（协议固定顺序）。
+                    if (i + 1 < payload.size && (payload[i].toInt() and 0xFF) == TAG_SUB_MODEL_ID) {
+                        val sub = payload.copyOfRange(i + 1, i + 2).toHex(upperCase = true)
+                        return ModelIds(model, sub)
+                    }
+                    return null
+                }
+                // 其余 tag 的值都是 1 字节，跳过继续找车型编号。
+                TAG_SUB_MODEL_ID, TAG_SEQUENCE, TAG_TX_POWER, TAG_RANDOM_ADDRESS -> i += 1
+                else -> return null
+            }
+        }
+        return null
     }
 
     /** 下一个序列号（加 1，模 256）。 */

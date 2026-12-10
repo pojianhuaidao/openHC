@@ -1,6 +1,5 @@
 package io.github.gcbond.openhc.core.nearby
 
-import io.github.gcbond.openhc.core.common.hexToBytes
 import io.github.gcbond.openhc.core.common.identity.BluetoothAddress
 import io.github.gcbond.openhc.core.common.identity.DeviceId
 import io.github.gcbond.openhc.core.common.identity.HostIdentity
@@ -11,11 +10,11 @@ import io.github.gcbond.openhc.core.common.toHex
  * carInfo、控制通道握手里的 deviceId 文本和蓝牙地址文本都从这里取，保证同源。
  */
 internal class NearbyIdentity(host: HostIdentity, bluetoothAddress: String?) {
-    /** 车型编号前 3 字节。 */
-    val modelId: ByteArray = host.modelId.hexToBytes()
+    /** 车型编号前 3 字节（与 [io.github.gcbond.openhc.core.nearby.BleAdvertisement.payload] 同一处派生）。 */
+    val modelId: ByteArray = host.modelIdBytes
 
     /** 车型子编号（1 字节）。 */
-    val subModelId: Int = host.subModelId.hexToBytes()[0].toInt() and 0xFF
+    val subModelId: Int = host.subModelIdByte[0].toInt() and 0xFF
 
     /**
      * 线上发出去的蓝牙地址（6 字节）。取不到（传 null）时 HiCar 发 `02:00:00:00:00:00`，

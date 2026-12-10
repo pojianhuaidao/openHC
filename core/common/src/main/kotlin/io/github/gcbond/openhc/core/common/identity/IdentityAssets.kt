@@ -1,6 +1,7 @@
 package io.github.gcbond.openhc.core.common.identity
 
 import io.github.gcbond.openhc.core.common.Base64
+import io.github.gcbond.openhc.core.common.hexToBytes
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -32,9 +33,21 @@ data class HostIdentity(
     /** 完整车型编号（8 位十六进制）。 */
     val fullModel: String get() = modelId + subModelId
 
+    /** 车型编号前 3 字节。BLE 广播（tag 3）与经典 carInfo（tag 1）都从这里取，不许两处各转一次。 */
+    val modelIdBytes: ByteArray get() = modelId.hexToBytes()
+
+    /** 车型子编号 1 字节。BLE 广播（tag 4）与经典 carInfo（tag 2）都从这里取。 */
+    val subModelIdByte: ByteArray get() = subModelId.hexToBytes()
+
+    /** 8 位车型编号的 4 个字节：两条发现通道发出去的就是这 4 个字节，见 [FULL_MODEL_LENGTH]。 */
+    val fullModelBytes: ByteArray get() = modelIdBytes + subModelIdByte
+
     private companion object {
         val HEX6 = Regex("[0-9A-F]{6}")
         val HEX2 = Regex("[0-9A-F]{2}")
+
+        /** 手机侧要求车型编号是 8 位（前 6 位车型 + 后 2 位子编号），少一位就报「长度不符」。 */
+        const val FULL_MODEL_LENGTH = 8
     }
 }
 

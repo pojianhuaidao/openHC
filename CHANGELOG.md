@@ -1,4 +1,13 @@
-## 未发布（0.3.21）
+## 未发布（0.3.22）
+
+- 修复（免码回连一直被拒 `Peer(17)` / `errorCode=17`）：车机收到手机回的 `0x8080` 拒绝（`errorCode=17`，`VERIFY_PROOF_FAILED`，意思是手机按本机给的证明验不过）之后，不再当普通认证失败处理，而是把本机这条记录当场回滚成「待重配」：撤掉真机确认标记（`clearPairingVerified`）、置待重配（`markReconnectPending`）、清掉本次待写库的对端与已信任标记，下一轮不再拿这条被拒的旧记录去免码回连（0.3.17/0.3.20 只做到「不再自动化重试」，记录本身还留在可信里，重试几次还是同一条死路）。失败原因里同时带出拒绝那一刻的「记录写入时间」和「是否待重配」，和手机端 `KVStore Not found` 的密集时段能直接对时间。
+- 修复（被拒之后只能干等用户去设置页）：命中「旧配对被拒」——本机没有这台手机的记录，或就是 `Peer(17)`——时自动把补配对入口打开，直接复用设置页那条链路（`LePairingSession` → `LePairingPeripheral`，`0x180F` 服务加 `setIncludeDeviceName(true)` 的带名广播），让手机重新发现本车机去扫码或输码；真正连上（`Authenticated`）就把自动开的入口关掉，用户自己点过设置页的话不重复开。手动重开仍按 1s/2s/4s/8s/16s 退避、最多 5 次。
+- 修复（PIN 配对当次成功、下次回连还是被拒）：「配对记录写下了」和「手机真的认可了这条记录」以前是一件事件。现在写库（`confirmPairing()`，走的仍是会话跑到 `StsEnd` 那条时机）之后立刻用 `findPeer` 把刚写的记录读回来，逐字节比对公钥：读不回或对不上就判这次配对失败（`SAVE_LTPK_FAILED`）并置待重配，不再骗自己写成功了；读回一致才记写入时间（`markPairingWritten`），等手机那边真的回了 `AUTH_ACK`（`0x0012`）再记真机确认时间（`markPairingVerified`）。06:59 那次 PIN 配对后手机只留下蓝牙 bond、公钥根本没落盘，07:28 回连就是这个坑。写入时间与确认时间旁路存在 `noBackupFilesDir/trust/pairing-meta.txt`，删记录时一起清。
+- 修复（手机报「car model id len not equal 8」、子编号在两条发现通道间跳变）：BLE 广播载荷（`BleAdvertisement.payload`）与经典发现的 `carInfo`（`NearbyIdentity`）里的车型编号，改成只从 `HostIdentity` 的同一处派生（`modelIdBytes` / `subModelIdByte` / `fullModelBytes`），不许谁再各自拆一次字符串；广播打包时断言车型编号 3 字节、子编号 1 字节，配置写错（位数不对、小写、少一位）会当场炸在日志里，而不是把坏编号发出去让手机报「长度不符」。新增 `BleAdvertisement.readModelIds()` 反向解析自己发出去的载荷，配错一位一眼看得出来。
+- 调整（`0x8080` 这类问题还是靠猜）：「导出诊断日志」补几项能直接对时间的证据——单列车机型号（`Build.MODEL`，原来混在「厂商 / 品牌 / 型号」一行里）；车机蓝牙名称改成读 `adapter.name` 的实测值，并区分「安卓 12 以上没有 `BLUETOOTH_CONNECT`」「蓝牙关着」「名字是空字符串」「读名字抛异常」几种情况，不再只给一个看不出来源的 `null`；单列 `BLUETOOTH_CONNECT` 与 `BLUETOOTH_ADVERTISE` 的授予状态；新增「配对记录（0x8080 排查）」，列出每条记录的对端 id 前 16 位、库里的写入时间、手机确认时间、是否待重配。
+- 版本号升到 0.3.22（322）。
+
+## 已修复（0.3.21）
 
 - 修复（7862/6315 连不上，这条是真漏洞）：安卓 10 起的建组用的是「按配置建组」接口，以前只兜了 SecurityException / IllegalArgumentException / IllegalStateException，别的运行时异常（UnsupportedOperationException、NullPointerException 这类在定制 ROM 上并不少见）会直接打穿建组工作线程——流程静默死掉，日志里连「换下一个频率」都没有，用户看到的就是点了开始连接一直连不上。现在和安卓 6～9 那条老链路一样兜住，记一笔、换下一个频率。
 - 改进（7862/6315 排查）：安卓 8～12 上建直连组要求系统定位开关打开。以前开关关着时车机只是一路建组失败，不给原因；现在开始建组时先记一句提示，真一路都建不起来时把「系统定位开关关着」写进失败原因，用户看完就知道去哪改，不用导出日志才看得懂。

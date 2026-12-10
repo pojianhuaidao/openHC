@@ -222,6 +222,8 @@ class WirelessController(
     private var manualReopenTimes = 0
     private var manualReopenedAt = 0L
     private var manualReopenTask: Runnable? = null
+    /** 0.3.22：被手机拒绝后自动开的补配对入口。只来自 [openAutoLePairing]，认证跑通或再次失败时换掉。 */
+    private var autoLePairing: LePairingSession? = null
 
     /**
      * 热点提前开好：认证通过才申请时正赶上手机关掉自己的热点、车机 WiFi 刚断，实测安卓 10 车机上系统一直不回话。
@@ -1542,6 +1544,8 @@ class WirelessController(
             is SessionEvent.Authenticated -> {
                 current.peerAuthId = event.peerAuthId
                 recordPeerConnected(current, event.peerAuthId)
+                // 0.3.22：认证已经跑通，上一轮失败时自动开的补配对入口就可以收了（广播一直开着会让手机反复看到可配对设备）。
+                closeAutoLePairing("认证已跑通")
             }
             is SessionEvent.VideoNegotiated -> {
                 current.touchNegotiated = event.video.touchInput
@@ -1695,6 +1699,10 @@ class WirelessController(
             current.stopReason == null && !wirelessPrefs.wiredOnly && !wiredActive()
         ) {
             Log.i(TAG, "手机按旧记录免码回连被拒（${reason.failure}）：这台手机已标成待重配，改为等扫码/输码，不再自动免密重试")
+            // 0.3.22：光等用户「去手机上删记录再扫码」不够——手机那边看到的是连接失败，用户不知道该怎么办。
+            // 这里直接把补配对入口开起来（LePairingPeripheral 的 0x180F 服务 + 带设备名的广播），
+            // 手机在 HiCar 里重新扫码/输码就能配上，不用再等用户翻到设置页手动点「补配对」。
+            openAutoLePairing(reason.failure.toString())
             if (reopenManualAfterFailure(reason.failure.toString())) return
         }
         refreshIdleStatus("上一次连接结束")
@@ -1729,6 +1737,41 @@ class WirelessController(
         manualReopenTask = task
         handler.postDelayed(task, gap)
         return true
+    }
+
+    /**
+     * 0.3.22：手机明确拒绝（0x8080 / errorCode=17）后自动开补配对入口。
+     *
+     * 用户看到的是「连接失败」，不会自己想到去设置页手动点补配对；而车机这边的免码回连已经被手机否掉了，
+     * 再自动重试只会一轮轮撞同一个错误码。所以直接开入口：GATT 0x180F 服务 + 带设备名的可连接广播，
+     * 手机在 HiCar 里重走扫码/输码就能重新配上。
+     *
+     * 开不起来（没权限、蓝牙关着）只记日志：本次失败照常上报，等用户手动处理。
+     * 每次新建实例——[LePairingSession] 自己 start 过一次之后不能重开，关掉即作废。
+     */
+    private fun openAutoLePairing(why: String) {
+        if (LePairingNames.active != null) {
+            Log.i(TAG, "补配对入口已经开着（$why），不重复开")
+            return
+        }
+        autoLePairing?.close("上一轮自动补配对作废：$why")
+        val session = LePairingSession(app)
+        autoLePairing = session
+        Log.i(TAG, "自动开补配对入口（0x180F 带名广播），等手机重新扫码/输码：$why")
+        session.start()
+        val status = session.status.value
+        val failure = status.failure
+        if (failure != null) {
+            Log.w(TAG, "补配对入口没开起来（$failure${status.detail?.let { "：$it" } ?: ""}），等用户手动处理")
+        }
+    }
+
+    /** 关掉自动开的补配对入口。没开过就什么都不做。 */
+    private fun closeAutoLePairing(why: String) {
+        val session = autoLePairing ?: return
+        autoLePairing = null
+        Log.i(TAG, "关掉自动开的补配对入口（$why）")
+        session.close(why)
     }
 
     /** 作废还挂着的「失败后重开」延时任务。 */

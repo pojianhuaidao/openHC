@@ -39,7 +39,6 @@ import io.github.gcbond.openhc.core.auth.hichain.parseJsonObject
 import io.github.gcbond.openhc.core.auth.hichain.strictInt
 import io.github.gcbond.openhc.core.common.MalformedMessageException
 import kotlinx.serialization.json.JsonObject
-import java.io.IOException
 import java.security.SecureRandom
 
 /**
@@ -67,7 +66,9 @@ class KotlinAccessoryAuthenticator(
     private val peerId = config.peerAuthId.toByteArray(Charsets.US_ASCII)
     private val pin: ByteArray? = config.pin
     private val identity: LocalIdentity
-    override val peerTrusted: Boolean
+    /** 手机回 0x8080 拒绝后要能把本机这条记录回滚成未信任，所以是可写的（0.3.22）。 */
+    override var peerTrusted: Boolean
+        private set
 
     /** 本机记着这台手机，但它上次免码回连被拒过（`Peer(17)` / `NotTrusted`），已标成「待重配」。 */
     override val peerReconnectPending: Boolean
@@ -91,7 +92,8 @@ class KotlinAccessoryAuthenticator(
      * 记录本身不删（[TrustStore.markReconnectPending] 只是标记），「已连接设备」里还看得见这台手机，
      * 用户也看得出「这台出过问题」，而不是莫名其妙少了一台。
      */
-    private val trustedPeer: TrustedPeer?
+    /** 手机回 0x8080 拒绝后要能把本机这条记录回滚成未信任，所以是可写的（0.3.22）。 */
+    private var trustedPeer: TrustedPeer?
 
     /** 交换阶段算出来的配对结果：等会话进数据通道（或手机回 AUTH_ACK）才确认落库，见 [confirmPairing]。 */
     private var pendingPairing: TrustedPeer? = null
@@ -128,18 +130,42 @@ class KotlinAccessoryAuthenticator(
             // 识别错误通知时字段名区分大小写。
             val errorCode = (root["payload"] as? JsonObject)?.get("errorCode").numberAsInt() ?: HcError.INPUT_ERROR.code
             finish()
+            // 0.3.22：这里先把本机记录的状态取出来，随失败原因一起带给上层。顺序不能反——标完之后再读，
+            // 读到的「待重配」分不清是本次标的还是上次留下的。取不到就当没有（诊断信息，不影响失败判定）。
+            val recordWrittenAt = runCatching { trustStore.pairingWrittenAt(serviceId, peerId) }.getOrNull()
+            var pending = runCatching { trustStore.isReconnectPending(serviceId, peerId) }.getOrDefault(false)
             // 免码回连被手机拒了：手机那边的配对状态和本机的对不上（常见于一次配对认证成功、但会话没跑完，手机没存下密钥）。
             // 不删本机的记录（删了用户在车机上看不出发生过什么），改成标记「待重配」：
             // 这台手机下次按免码回连来时按未信任处理，界面直接给二维码 + 配对码，用户在手机上删掉旧记录再扫码即可。
-            if (pin == null && peerTrusted) {
+            if (peerTrusted || pendingPairing != null) {
+                // 0.3.22：手机明确回了拒绝（0x8080 / errorCode=17），本机这条记录就该作废重配，不能再当已配对去免码回连。
+                // 两种情况都要回滚：
+                // ① 本次没输码、按旧记录免码回连被拒：旧记录手机那边已经不认了；
+                // ② 本次刚用 PIN 码配对完就被拒：手机没把长期公钥落盘（手机侧 KVStore Not found），
+                //    本机若照旧记着，下次又是一轮 TRUSTED_RECONNECT → 0x8080 的死循环。
+                // 「真机确认过」先撤掉：不撤的话这条记录下次仍按已验证处理，又会直接免码回连、又被同一个 errorCode 拒掉。
+                runCatching { trustStore.clearPairingVerified(serviceId, peerId) }
                 // 标不标得上都不改本次的错误上报：写盘失败就下次照旧被拒，不影响本轮。
-                try {
+                pending = runCatching {
                     trustStore.markReconnectPending(serviceId, peerId)
-                } catch (e: IOException) {
-                    // 忽略：只是标不上，下次还会再试。
-                }
+                    true
+                }.getOrElse { false }
+                // 本次会话里攒下的待确认配对一并作废（PIN 刚写、还没被真机复验的那份）。内存清掉只是让本次不再报
+                // 「配对已写入」；盘上那条由 markReconnectPending 压住，下次 init 时按未信任处理，不会发 TRUSTED_RECONNECT。
+                pendingPairing = null
+                trustedPeer = null
+                peerTrusted = false
             }
-            return listOf(AccessoryAction.Failed(AuthFailure.Peer(errorCode)))
+            return listOf(
+                AccessoryAction.Failed(
+                    AuthFailure.Peer(
+                        errorCode = errorCode,
+                        peerId = String(peerId, Charsets.US_ASCII),
+                        recordWrittenAt = recordWrittenAt,
+                        reconnectPending = pending,
+                    ),
+                ),
+            )
         }
         return receive(root)
     }
@@ -316,10 +342,13 @@ class KotlinAccessoryAuthenticator(
         is Parsed.StsStart -> sts!!.startResponse(parsed.request)
         is Parsed.StsEnd -> sts!!.endResponse(parsed.request).also {
             sessionKey = sts!!.serviceKey.copyOf()
-            // 手机回了 ACK（AUTH_ACK）：这条只是顺手的快路径，主路径是会话跑进数据通道（见 confirmPairing）。
+            // 手机回了 ACK（AUTH_ACK）：这是「它真的拿到了本机公钥」的直接证据，比会话进数据通道更硬。
             // 写不进去就按本次没配对处理并回错误通知，别让手机以为配对成功。
             if (pendingPairing != null && !confirmPairing()) throw HcFailure(HcError.SAVE_LTPK_FAILED)
-            // 免码回连也走这条：顺手记一下这台手机的最后连接时间（失败不影响认证）。
+            // 0.3.22 的耐久性验证：同一台手机第二次用长期公钥对本机验签成功，这条记录才算经受过一次真实往返。
+            // 免码回连和「PIN 配对后紧接 ACK 确认」都会走到这里，两处都是对端真正持久化过的证据。
+            runCatching { trustStore.markPairingVerified(serviceId, peerId, System.currentTimeMillis()) }
+            // 顺手记一下这台手机的最后连接时间（失败不影响认证）。
             runCatching { trustStore.noteConnected(serviceId, peerId) }
         }
         is Parsed.Response -> when (parsed.code) {
@@ -366,6 +395,20 @@ class KotlinAccessoryAuthenticator(
         pendingPairing = null
         return try {
             trustStore.commitPairing(identity, peer)
+            // 0.3.22：记下这条记录是几点写进库的。手机那边往往晚一拍才确认（要等下次免码回连真正跑通），
+            // 有了写入时刻，诊断里才能直接对出「车机 07:00:33 就把记录写下了，手机 07:28 报不认识」这种错位。
+            runCatching { trustStore.markPairingWritten(serviceId, peer.authId, System.currentTimeMillis()) }
+            // 0.3.22 耐久性验证第一关：写完立刻读回来比对。
+            // 手机端的问题恰恰是「保存动作发了、库里查不到」（KVStore Not found），车机这边不能只凭 commitPairing 没抛异常
+            // 就认为写成功了——写失败、或写出半条坏记录，下次免码回连都会被手机以 errorCode=17 拒掉。
+            // 读不回来或公钥对不上，就当本次没配对：压成待重配，下次走输码/扫码。
+            val readBack = runCatching { trustStore.findPeer(serviceId, peer.authId) }.getOrNull()
+            if (readBack == null || !readBack.publicKey.contentEquals(peer.publicKey)) {
+                runCatching { trustStore.markReconnectPending(serviceId, peer.authId) }
+                return false
+            }
+            // 第二关（真正的耐久性验证）在这次的 [Parsed.StsEnd] 里：同一台手机用长期公钥对本机验签成功，
+            // 才 markPairingVerified 记下「真机确认时刻」。PIN 刚写完时这条记录只是「写下了」，还没被真机复验过。
             // 重新配对成功：之前的「待重配」标记作废。
             trustStore.clearReconnectPending(serviceId, peer.authId)
             trustStore.noteConnected(serviceId, peer.authId)
@@ -396,7 +439,13 @@ class KotlinAccessoryAuthenticator(
         val code = runCatching { parseJsonObject(message, "认证消息")["message"].strictInt() }.getOrNull()
         if (code != HiChainCode.AUTH_ACK_REQUEST) return emptyList()
         // 写不进去：配对记录不落地，报本地错误让上层提示重配。
-        return if (confirmPairing()) emptyList() else listOf(AccessoryAction.Failed(AuthFailure.Local(HcError.SAVE_LTPK_FAILED)))
+        return if (confirmPairing()) {
+            // 手机主动回了 AUTH_ACK：这条记录当场就算被真机确认过（不必再等下次免码回连）。
+            runCatching { trustStore.markPairingVerified(serviceId, peerId, System.currentTimeMillis()) }
+            emptyList()
+        } else {
+            listOf(AccessoryAction.Failed(AuthFailure.Local(HcError.SAVE_LTPK_FAILED)))
+        }
     }
 
     private fun setResult(receivedCode: Int, actions: MutableList<AccessoryAction>) {

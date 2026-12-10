@@ -147,6 +147,36 @@ interface TrustStore {
      * 默认实现不做事。
      */
     fun noteConnected(serviceId: ServiceId, authId: ByteArray) {}
+
+    // ------------------------------------------------------------ 配对记录的时间戳（0.3.22）
+
+    /**
+     * 这条配对记录是哪一刻写进库的（墙钟毫秒）。没有记录时返回 null。
+     *
+     * 两个用途：①诊断导出把「车机记录写入时间」和手机端日志的报错时间直接对齐；
+     * ②区分「刚写下的新记录」和「跑了很久的老记录」。默认实现返回 null。
+     */
+    fun pairingWrittenAt(serviceId: ServiceId, authId: ByteArray): Long? = null
+
+    /**
+     * 这条配对记录最后一次被对端真机确认过的时刻（墙钟毫秒）。默认实现返回 null。
+     *
+     * 「真机确认」只认两种证据：对端回了 AUTH_ACK（0x0012），或免码回连（STS）跑通。
+     * 会话进数据通道不算证据——实测手机在存下车机公钥之前就把认证子通道关了。
+     */
+    fun pairingVerifiedAt(serviceId: ServiceId, authId: ByteArray): Long? = null
+
+    /** 记下配对记录的写入时刻（[confirmPairing] 写库成功后立刻调用）。默认实现不做事。 */
+    fun markPairingWritten(serviceId: ServiceId, authId: ByteArray, wallClockMillis: Long) {}
+
+    /** 记下对端真机确认的时刻。默认实现不做事。 */
+    fun markPairingVerified(serviceId: ServiceId, authId: ByteArray, wallClockMillis: Long) {}
+
+    /**
+     * 清掉「真机确认」时刻：对端明确拒绝免码回连（errorCode=17）时，这条记录不再算已验证。
+     * 默认实现不做事。
+     */
+    fun clearPairingVerified(serviceId: ServiceId, authId: ByteArray) {}
 }
 
 /** 存储内容的快照，用于持久化（见 [TrustStoreCodec]）。 */

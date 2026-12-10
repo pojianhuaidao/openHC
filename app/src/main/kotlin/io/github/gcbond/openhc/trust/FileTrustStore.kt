@@ -18,6 +18,14 @@ import java.io.IOException
 class TrustStoreCorruptException(message: String) : IOException(message)
 
 /**
+ * 一条配对记录的两个时间戳（见 [FileTrustStore.pairingWrittenAt] / [FileTrustStore.pairingVerifiedAt]）。
+ *
+ * @param writtenAt 记录写进库的墙钟毫秒。
+ * @param verifiedAt 对端真机确认过的墙钟毫秒；null 表示「写下了但没被真机确认过」。
+ */
+internal data class PairingMeta(val writtenAt: Long, val verifiedAt: Long?)
+
+/**
  * 应用私有目录里的信任库：一个目录里一个文件，内容是 core:auth 的版本化格式（[TrustStoreCodec]），
  * 含本机长期身份的私钥。首次配对成功时整份重写：先写同目录的临时文件并刷盘，再改名覆盖，写一半断电也不会坏。
  *
@@ -44,6 +52,17 @@ class FileTrustStore private constructor(
     private val pendingFile = File(file.absoluteFile.parentFile, PENDING_NAME)
 
     private val reconnectPending = linkedSetOf<String>().apply { addAll(loadPending()) }
+
+    /**
+     * 配对记录的时间戳（authId 十六进制 -> 写入时刻 / 真机确认时刻），落盘到同目录的 [PAIRING_META_NAME]。
+     *
+     * 为什么单独一份文件：`trust-store.bin` 是 core:auth 的版本化格式，加列要动编解码和版本号、老库还得迁移；
+     * 而这两列只用于排查和「这条记录被真机确认过没有」，丢了不影响信任判定，所以照 [reconnectPending]
+     * 的做法走旁路文本文件。一行一条：`<authId> <写入时刻> <确认时刻|->`。
+     */
+    private val pairingMetaFile = File(file.absoluteFile.parentFile, PAIRING_META_NAME)
+
+    private val pairingMeta = HashMap<String, PairingMeta>().apply { putAll(loadPairingMeta()) }
 
     /** 已配对的手机数（日志用）。 */
     val peerCount: Int
@@ -79,8 +98,10 @@ class FileTrustStore private constructor(
         if (!next.removePeer(serviceId, authId)) return false
         writeAtomically(file, TrustStoreCodec.encode(next.snapshot()))
         memory = next
-        // 记录都没了，待重配标记也不用再留着（否则文件里越积越多）。
-        if (reconnectPending.remove(authId.toHex())) persistPending()
+        // 记录都没了：待重配标记和配对时间戳也不用再留着（否则文件里越积越多）。
+        val hex = authId.toHex()
+        if (reconnectPending.remove(hex)) persistPending()
+        if (pairingMeta.remove(hex) != null) persistPairingMeta()
         return true
     }
 
@@ -110,6 +131,81 @@ class FileTrustStore private constructor(
     @Synchronized
     override fun noteConnected(serviceId: ServiceId, authId: ByteArray) {
         remember(authId.toHex())
+    }
+
+    // ---- 配对记录的时间戳（排查 0x8080 / errorCode=17 用） ----
+
+    @Synchronized
+    override fun pairingWrittenAt(serviceId: ServiceId, authId: ByteArray): Long? =
+        pairingMeta[authId.toHex()]?.writtenAt
+
+    @Synchronized
+    override fun pairingVerifiedAt(serviceId: ServiceId, authId: ByteArray): Long? =
+        pairingMeta[authId.toHex()]?.verifiedAt
+
+    @Synchronized
+    override fun markPairingWritten(serviceId: ServiceId, authId: ByteArray, wallClockMillis: Long) {
+        val hex = authId.toHex()
+        // 重新配对时保留旧的确认时刻：本次还没确认，但「这台手机曾经确认过」不该被抹掉。
+        pairingMeta[hex] = PairingMeta(wallClockMillis, pairingMeta[hex]?.verifiedAt)
+        persistPairingMeta()
+    }
+
+    @Synchronized
+    override fun markPairingVerified(serviceId: ServiceId, authId: ByteArray, wallClockMillis: Long) {
+        val hex = authId.toHex()
+        val written = pairingMeta[hex]?.writtenAt ?: wallClockMillis
+        pairingMeta[hex] = PairingMeta(written, wallClockMillis)
+        persistPairingMeta()
+    }
+
+    @Synchronized
+    override fun clearPairingVerified(serviceId: ServiceId, authId: ByteArray) {
+        val hex = authId.toHex()
+        val old = pairingMeta[hex] ?: return
+        if (old.verifiedAt == null) return
+        pairingMeta[hex] = PairingMeta(old.writtenAt, null)
+        persistPairingMeta()
+    }
+
+    // ---- 配对时间戳的落盘 ----
+
+    /** 读 [pairingMetaFile]；格式不认识的行直接跳过（诊断信息，坏了也不该让信任库起不来）。 */
+    private fun loadPairingMeta(): Map<String, PairingMeta> {
+        val file = pairingMetaFile
+        if (!file.isFile) return emptyMap()
+        val out = HashMap<String, PairingMeta>()
+        try {
+            file.readLines(Charsets.UTF_8).forEach { line ->
+                val parts = line.trim().split(' ')
+                if (parts.size < 2) return@forEach
+                val hex = parts[0].lowercase()
+                if (hex.isEmpty() || hex.length % 2 != 0) return@forEach
+                if (!hex.all { c -> c.isDigit() || c in 'a'..'f' }) return@forEach
+                val written = parts[1].toLongOrNull() ?: return@forEach
+                val verified = parts.getOrNull(2)?.takeIf { it != "-" }?.toLongOrNull()
+                out[hex] = PairingMeta(written, verified)
+            }
+        } catch (e: IOException) {
+            out.clear()
+        }
+        return out
+    }
+
+    /** 原子写 [pairingMetaFile]。写不进去不抛：少两列诊断信息，信任判定照旧。 */
+    private fun persistPairingMeta() {
+        try {
+            val text = if (pairingMeta.isEmpty()) {
+                ""
+            } else {
+                pairingMeta.entries.joinToString(separator = "\n", postfix = "\n") { entry ->
+                    "${entry.key} ${entry.value.writtenAt} ${entry.value.verifiedAt ?: "-"}"
+                }
+            }
+            writeAtomically(pairingMetaFile, text.toByteArray(Charsets.UTF_8))
+        } catch (e: IOException) {
+            // 忽略：内存里的时间戳仍然生效。
+        }
     }
 
     // ---- 「待重配」标记的落盘 ----
@@ -164,6 +260,29 @@ class FileTrustStore private constructor(
         }.sortedByDescending { it.lastConnectedAt }
     }
 
+    /**
+     * 0.3.22：诊断用的一条配对记录（不含公钥）。「导出诊断日志」拿它列出「这台手机什么时候写的库、
+     * 有没有被真机确认过、是不是待重配」，和手机端 `KVStore Not found`、`0x8080` 拒绝点直接对时间。
+     */
+    data class PairingFact(
+        val peerId: String,
+        val writtenAt: Long?,
+        val verifiedAt: Long?,
+        val reconnectPending: Boolean,
+    )
+
+    /** 所有还信任的配对记录的诊断快照，按对端 id 排序（顺序稳定，两次导出能直接 diff）。 */
+    @Synchronized
+    fun pairingFacts(): List<PairingFact> = memory.snapshot().peers.map { peer ->
+        val hex = peer.authId.toHex()
+        PairingFact(
+            peerId = hex,
+            writtenAt = pairingMeta[hex]?.writtenAt,
+            verifiedAt = pairingMeta[hex]?.verifiedAt,
+            reconnectPending = hex in reconnectPending,
+        )
+    }.sortedBy { it.peerId }
+
     /** 某台设备连上了：记下名称/地址（拿不到就沿用旧的），设置页据此显示可读名称与最后连接时间。 */
     @Synchronized
     fun recordConnected(peerAuthId: String, address: String?, name: String? = null) {
@@ -208,6 +327,13 @@ class FileTrustStore private constructor(
 
         /** 「待重配」标记文件：和信任库同目录，一行一个十六进制 authId（见 [reconnectPending]）。 */
         const val PENDING_NAME = "reconnect-pending.txt"
+
+        /**
+         * 配对记录时间戳文件：和信任库同目录，一行一条 `<authId> <写入时刻> <确认时刻|->`（见 [pairingMeta]）。
+         *
+         * 只用于诊断和「这条记录被真机确认过没有」的判断；删掉这个文件只会让诊断少两列，不影响信任判定。
+         */
+        const val PAIRING_META_NAME = "pairing-meta.txt"
 
         private const val TEMP_NAME = ".$FILE_NAME.tmp"
         private const val SET_ASIDE_PREFIX = "$FILE_NAME.bad-"

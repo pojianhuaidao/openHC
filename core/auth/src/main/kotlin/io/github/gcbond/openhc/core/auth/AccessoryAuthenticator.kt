@@ -147,9 +147,26 @@ sealed class AuthFailure {
         }
     }
 
-    /** 手机发来 0x8080 错误通知，[errorCode] 原样保留。按协议不回包。 */
-    class Peer(val errorCode: Int) : AuthFailure() {
-        override fun toString(): String = "Peer($errorCode)"
+    /**
+     * 手机发来 0x8080 错误通知，[errorCode] 原样保留。按协议不回包。
+     *
+     * [peerId] / [recordWrittenAt] / [reconnectPending] 是拒绝那一刻本机记录的状态（0.3.22 起带出来）：
+     * 没有它们只能说「被拒了」，说不清「拒的是哪条记录、这条记录什么时候写下的、是不是本来就在待重配」，
+     * 也就没法跟手机端 `KVStore Not found` 的时间点对齐。三者都可缺省，缺省时 [toString] 与旧版一致。
+     */
+    class Peer(
+        val errorCode: Int,
+        val peerId: String? = null,
+        val recordWrittenAt: Long? = null,
+        val reconnectPending: Boolean? = null,
+    ) : AuthFailure() {
+        override fun toString(): String {
+            val extra = ArrayList<String>(3)
+            peerId?.let { extra += "peer=$it" }
+            recordWrittenAt?.let { extra += "记录写入时间=$it" }
+            reconnectPending?.let { extra += "待重配=$it" }
+            return if (extra.isEmpty()) "Peer($errorCode)" else "Peer($errorCode, ${extra.joinToString(", ")})"
+        }
     }
 
     /** 手机要求免码回连，但本机没有它的长期信任记录。 */
