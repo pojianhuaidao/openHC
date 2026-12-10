@@ -204,6 +204,10 @@ internal object DiagnosticsExport {
     /**
      * 0.3.22：信任库里每条配对记录的时间戳与待重配状态，只含对端 id 前 16 位，不含公钥。
      * 读不出来（文件坏了、正被别人改）就说读不到，不影响整份导出。
+     *
+     * 0.3.24：拆成「写库时间 / 原真机确认时间 / 当前是否有效 / 是否待重配」四项。0.3.23 的实机日志里
+     * 同一行先写「真机确认无」、后又在后面报出 `真机确认时间=…`，就是因为「当前有效的确认」和「历史上的确认」
+     * 混在一个字段里。现在有效确认只看 verifiedAt，被作废的历史确认单独列在「原真机确认」里。
      */
     private fun pairingFact(app: Context): String {
         val store = runCatching {
@@ -213,9 +217,17 @@ internal object DiagnosticsExport {
         if (facts.isEmpty()) return "0 台（本机没有这台手机的配对记录）"
         return facts.joinToString("；") { fact ->
             val written = fact.writtenAt?.let { clock(it) } ?: "无"
-            val verified = fact.verifiedAt?.let { clock(it) } ?: "无"
-            val state = if (fact.reconnectPending) "待重配" else "已信任"
-            "${fact.peerId.take(16)}：写库 $written，真机确认 $verified，$state"
+            val verified = fact.verifiedAt
+            val voided = fact.voidedVerifiedAt
+            // 原真机确认时间：本次有效值优先；已被作废的（待重配/重新写库搬走的）标注作废，不再静默丢掉。
+            val originalVerified = when {
+                verified != null -> clock(verified)
+                voided != null -> "${clock(voided)}（已作废）"
+                else -> "无"
+            }
+            val valid = if (verified != null) "是" else "否"
+            val pending = if (fact.reconnectPending) "是" else "否"
+            "${fact.peerId.take(16)}：写库 $written，原真机确认 $originalVerified，当前有效 $valid，待重配 $pending"
         }
     }
 

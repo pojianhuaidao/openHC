@@ -809,7 +809,27 @@ class ReceiverSession internal constructor(
             diag(SessionLayer.HISIGHT, "视频断档：$gap（手机发送端拥塞时会整批丢掉普通帧），从下一帧接上，解码等关键帧", out)
         }
         videoGaps.clear()
-        if (before == 0L && framesDelivered > 0L) out.add(SessionEvent.VideoStarted(videoParameters))
+        if (before == 0L && framesDelivered > 0L) {
+            // 0.3.24：首帧视频真的解出来了。这是整条链路里唯一「手机确实把车机当已配对设备、并且真投上屏」
+            // 的证据，所以真机确认时间（verifiedAt）只在这里置位，写库流程里不再就地确认。
+            // 置位处单独落一条日志，与「配对记录已写入」分开点，方便核对 verifiedAt 落在哪一刻。
+            val authRef = auth
+            val verifiedAt = authRef?.onFirstVideoFrame()
+            when {
+                authRef == null -> diag(SessionLayer.AUTH, "首帧视频已建立，但没有认证层，本次不写真机确认时间", out)
+                verifiedAt != null -> diag(
+                    SessionLayer.AUTH,
+                    "真机确认时间写入 verifiedAt=$verifiedAt（首帧视频已建立）",
+                    out,
+                )
+                else -> diag(
+                    SessionLayer.AUTH,
+                    "真机确认时间没写入 verifiedAt（本次会话已写过或落库失败）",
+                    out,
+                )
+            }
+            out.add(SessionEvent.VideoStarted(videoParameters))
+        }
     }
 
     /**

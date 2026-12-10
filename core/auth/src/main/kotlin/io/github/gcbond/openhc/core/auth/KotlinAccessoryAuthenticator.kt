@@ -101,6 +101,9 @@ class KotlinAccessoryAuthenticator(
     /** 0.3.23：最近一次配对写库、回读、真机确认的人话细节，经 Note 落到日志里自证 */
     private var pairingNote: String? = null
 
+    /** 0.3.24：本次会话是否已经在首帧视频处写过真机确认时间，保证一次会话只写一次。 */
+    private var firstFrameConfirmed: Boolean = false
+
     /** 0.3.23：见 [AccessoryAuthenticator.pairingDetail] */
     override val pairingDetail: String? get() = pairingNote
 
@@ -454,17 +457,36 @@ class KotlinAccessoryAuthenticator(
      *
      * 不能在认证成功（`Parsed.StsEnd`）就清：那时只是算出会话密钥，后面 P2P、投屏还可能失败，
      * 标一清，界面上「先在手机上删掉这台车机再重配」的提示就闪一下没了，用户根本抓不住。
+     *
+     * 0.3.24：这里**不再写**真机确认时间。0.3.23 实机日志显示这一步与写库在同一秒内
+     * （17:35:42.585 写库 → 17:35:42.628 DataChannelNegotiated），等于「写完即视为已确认」，
+     * 下次免码回连照样被手机以 Peer(17) 拒掉。确认时间改由 [noteFirstVideoFrame] 写。
      */
     override fun noteFullyConnected() {
-        // 0.3.23：耐久性确认改用“会话真跑进数据通道”这个真实成功信号来盖戳。
-        // 0x0012 AUTH_ACK / StsEnd 在本链路不会出现，不能当证据。
-        val marked = runCatching {
-            trustStore.markPairingVerified(serviceId, peerId, System.currentTimeMillis())
-        }
-        pairingNote = (pairingNote ?: "本次配对已写库") +
-            "；数据通道已建立，真机确认时间写入" + if (marked.isSuccess) "成功" else "失败"
+        // 0.3.23：耐久性确认改用真实成功信号；0.3.24 起往后挪到首帧视频（[noteFirstVideoFrame]）。
+        pairingNote = (pairingNote ?: "本次配对已写库") + "；数据通道已建立（真机确认待首帧视频）"
         runCatching { trustStore.clearReconnectPending(serviceId, peerId) }
         runCatching { trustStore.noteConnected(serviceId, peerId) }
+    }
+
+    /**
+     * 0.3.24：首帧视频真的解出来了——整条链路唯一「手机确实把车机当已配对设备并真投上屏」的证据。
+     *
+     * 只有这里写 verifiedAt；免码门禁只看它，因此「写库 → 可信」的循环被切断：
+     * 写完库但没投上屏的记录永远拿不到确认时间，下次只能走 PIN/扫码。
+     *
+     * 置位成功/失败都要单独打一条日志（见 `pairingDetail` 与上层 diag），与写库日志分点核对。
+     */
+    override fun noteFirstVideoFrame(): Long? {
+        if (firstFrameConfirmed) return null
+        firstFrameConfirmed = true
+        val now = System.currentTimeMillis()
+        val marked = runCatching { trustStore.markPairingVerified(serviceId, peerId, now) }
+        // 成功/失败分开写清楚：写成功才带 verifiedAt=epoch（上层另有一条单独的 diag 日志，行首就是这句）。
+        pairingNote = (pairingNote ?: "本次配对已写库") + "；首帧视频已建立，真机确认时间写入" +
+            if (marked.isSuccess) "成功（verifiedAt=$now）" else "失败（信任库没落盘，下次仍按未确认处理）"
+        runCatching { trustStore.noteConnected(serviceId, peerId) }
+        return if (marked.isSuccess) now else null
     }
 
     /**

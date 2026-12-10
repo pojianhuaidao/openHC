@@ -132,6 +132,10 @@ interface TrustStore {
      *
      * 对端明确拒绝免码回连（errorCode=17，手机上没存下车机公钥）时用这个，不再删记录：
      * 删记录会让用户在车机上看不出发生了什么，也丢掉了「这台手机配过」的痕迹。
+     *
+     * 0.3.24：标记待重配时**不静默清掉**历史真机确认时间，而是显式作废——原确认时间搬到
+     * [pairingVoidedVerifiedAt] 保留下来供诊断核对，[pairingVerifiedAt] 随之变 null（门禁从此不认）。
+     * 这样导出头部不会出现「真机确认无」而拒绝点却回显出确认时间。
      * 默认实现不做事。
      */
     fun markReconnectPending(serviceId: ServiceId, authId: ByteArray) {}
@@ -159,23 +163,38 @@ interface TrustStore {
     fun pairingWrittenAt(serviceId: ServiceId, authId: ByteArray): Long? = null
 
     /**
-     * 这条配对记录最后一次被对端真机确认过的时刻（墙钟毫秒）。默认实现返回 null。
+     * 这条配对记录最后一次被对端真机确认过的时刻（墙钟毫秒）；**当前有效**的确认时间。默认实现返回 null。
      *
-     * 「真机确认」0.3.23 起只认一种证据：会话真的跑进数据通道（见 [AccessoryAuthenticator.noteFullyConnected]）。
-     * 0x0012 AUTH_ACK 在本链路实测从不出现，只能算「写库确认」；只有写库时间、没有确认时间的记录
-     * 一律按「未配对」处理，不再发免码回连。
+     * 「真机确认」0.3.24 起只认一种证据：首帧视频真的解出来了（见 [AccessoryAuthenticator.noteFirstVideoFrame]）。
+     * 0.3.23 曾把确认点放在「会话跑进数据通道」，实测那一步与写库同秒发生，等于「写完即可信」；
+     * 0x0012 AUTH_ACK 在本链路实测从不出现，只能算「写库确认」。只有写库时间、没有确认时间的记录
+     * 一律按「未配对」处理，不再发免码回连——[pairingVerifiedAt] 是免码门禁的**唯一**条件。
      */
     fun pairingVerifiedAt(serviceId: ServiceId, authId: ByteArray): Long? = null
+
+    /**
+     * 0.3.24：被显式作废的那次真机确认时刻（墙钟毫秒），只用于诊断打印，不参与任何门禁判定。
+     *
+     * 待重配（[markReconnectPending]）时把原确认时间搬到这里保留，避免「头部显示真机确认无、
+     * 拒绝点却回显出确认时间」的自相矛盾。默认实现返回 null。
+     */
+    fun pairingVoidedVerifiedAt(serviceId: ServiceId, authId: ByteArray): Long? = null
 
     /** 记下配对记录的写入时刻（[confirmPairing] 写库成功后立刻调用）。默认实现不做事。 */
     fun markPairingWritten(serviceId: ServiceId, authId: ByteArray, wallClockMillis: Long) {}
 
-    /** 记下对端真机确认的时刻。默认实现不做事。 */
+    /**
+     * 记下对端真机确认的时刻。**唯一调用点**是首帧视频建立时
+     * （[AccessoryAuthenticator.noteFirstVideoFrame]），不得在写库流程里就地调用。
+     * 默认实现不做事。
+     */
     fun markPairingVerified(serviceId: ServiceId, authId: ByteArray, wallClockMillis: Long) {}
 
     /**
      * 清掉「真机确认」时刻：对端明确拒绝免码回连（errorCode=17）时，这条记录不再算已验证。
-     * 默认实现不做事。
+     *
+     * 0.3.24：这条只做「取消有效」；要让历史确认时间留下来可查，用 [markReconnectPending]
+     * （它会把原确认时间搬到 [pairingVoidedVerifiedAt]）。默认实现不做事。
      */
     fun clearPairingVerified(serviceId: ServiceId, authId: ByteArray) {}
 
@@ -246,12 +265,16 @@ class InMemoryTrustStore(initial: TrustStoreSnapshot = TrustStoreSnapshot.EMPTY)
         reconnectPending.remove(hex)
         pairingWritten.remove(hex)
         pairingVerified.remove(hex)
+        pairingVoidedVerified.remove(hex)
         return removed
     }
 
     @Synchronized
     override fun markReconnectPending(serviceId: ServiceId, authId: ByteArray) {
-        reconnectPending.add(authId.toHex())
+        val hex = authId.toHex()
+        reconnectPending.add(hex)
+        // 0.3.24：显式作废——原确认时间搬到作废槽保留，当前有效确认时间清空（门禁从此不认这条记录）。
+        pairingVerified.remove(hex)?.let { pairingVoidedVerified[hex] = it }
     }
 
     @Synchronized
@@ -271,6 +294,9 @@ class InMemoryTrustStore(initial: TrustStoreSnapshot = TrustStoreSnapshot.EMPTY)
     /** 配对记录被真机确认的时刻；缺席表示只写过库、还没被真机确认过。 */
     private val pairingVerified = LinkedHashMap<String, Long>()
 
+    /** 0.3.24：被显式作废的那次确认时刻（待重配时从 [pairingVerified] 搬过来），只给诊断看。 */
+    private val pairingVoidedVerified = LinkedHashMap<String, Long>()
+
     @Synchronized
     override fun pairingWrittenAt(serviceId: ServiceId, authId: ByteArray): Long? = pairingWritten[authId.toHex()]
 
@@ -278,8 +304,16 @@ class InMemoryTrustStore(initial: TrustStoreSnapshot = TrustStoreSnapshot.EMPTY)
     override fun pairingVerifiedAt(serviceId: ServiceId, authId: ByteArray): Long? = pairingVerified[authId.toHex()]
 
     @Synchronized
+    override fun pairingVoidedVerifiedAt(serviceId: ServiceId, authId: ByteArray): Long? =
+        pairingVoidedVerified[authId.toHex()]
+
+    @Synchronized
     override fun markPairingWritten(serviceId: ServiceId, authId: ByteArray, wallClockMillis: Long) {
-        pairingWritten[authId.toHex()] = wallClockMillis
+        val hex = authId.toHex()
+        pairingWritten[hex] = wallClockMillis
+        // 0.3.24：写库不算确认，与文件库同口径——旧的确认时刻搬到作废槽留档，当前有效值清空，
+        // 后面必须等首帧视频（noteFirstVideoFrame）才重新置位。
+        pairingVerified.remove(hex)?.let { pairingVoidedVerified[hex] = it }
     }
 
     @Synchronized
@@ -287,11 +321,15 @@ class InMemoryTrustStore(initial: TrustStoreSnapshot = TrustStoreSnapshot.EMPTY)
         val hex = authId.toHex()
         if (!pairingWritten.containsKey(hex)) pairingWritten[hex] = wallClockMillis
         pairingVerified[hex] = wallClockMillis
+        // 有了新的有效确认，旧的作废记录不再有诊断价值。
+        pairingVoidedVerified.remove(hex)
     }
 
     @Synchronized
     override fun clearPairingVerified(serviceId: ServiceId, authId: ByteArray) {
-        pairingVerified.remove(authId.toHex())
+        val hex = authId.toHex()
+        // 0.3.24：与文件库同口径——取消有效确认时把原时刻搬到作废槽留档，诊断能看出「曾经确认过」。
+        pairingVerified.remove(hex)?.let { pairingVoidedVerified[hex] = it }
     }
 
 

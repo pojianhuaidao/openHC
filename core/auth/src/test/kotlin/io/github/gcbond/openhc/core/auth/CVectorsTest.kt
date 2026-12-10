@@ -39,6 +39,8 @@ class CVectorsTest {
         assertTrue(auth.confirmPairing())
         // 0.3.23：真机确认只认「会话跑进数据通道」，补上这一步这条记录才算可用。
         auth.noteFullyConnected()
+        // 0.3.24：确认点再往后挪到首帧视频，0.3.23 认的数据通道不再写 verifiedAt，这里补首帧。
+        auth.noteFirstVideoFrame()
         return store
     }
 

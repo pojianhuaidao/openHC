@@ -1705,10 +1705,14 @@ class WirelessController(
             // 0.3.22：光等用户「去手机上删记录再扫码」不够——手机那边看到的是连接失败，用户不知道该怎么办。
             // 这里直接把补配对入口开起来（LePairingPeripheral 的 0x180F 服务 + 带设备名的广播），
             // 手机在 HiCar 里重新扫码/输码就能配上，不用再等用户翻到设置页手动点「补配对」。
-            openAutoLePairing(reason.failure.toString())
+            openAutoLePairing(reason.failure.toString(), stalePairing = true)
             if (reopenManualAfterFailure(reason.failure.toString())) return
         }
         refreshIdleStatus("上一次连接结束")
+        // 0.3.24：状态刷新之后再核对一次——入口打开那次读到的界面状态可能还没更新，这条才是用户真正看到的。
+        if (reason is WirelessEndReason.AuthFailed && reason.failure.isStalePairingRejected) {
+            Log.i(TAG, "补配对入口打开后界面提示：${pairingHintFact(stalePairing = true)}")
+        }
     }
 
     /**
@@ -1761,7 +1765,7 @@ class WirelessController(
      * 开不起来（没权限、蓝牙关着）只记日志：本次失败照常上报，等用户手动处理。
      * 每次新建实例——[LePairingSession] 自己 start 过一次之后不能重开，关掉即作废。
      */
-    private fun openAutoLePairing(why: String) {
+    private fun openAutoLePairing(why: String, stalePairing: Boolean = false) {
         if (LePairingNames.active != null) {
             Log.i(TAG, "补配对入口已经开着（$why），不重复开")
             return
@@ -1773,6 +1777,9 @@ class WirelessController(
         lePairingHoldUntil = SystemClock.elapsedRealtime() + LE_PAIRING_HOLD_MS
         cancelManualReopen()
         Log.i(TAG, "自动开补配对入口（0x180F 带名广播），等手机重新扫码/输码：$why")
+        // 0.3.24：入口开了不等于用户会去扫。手机上看到的是「连接失败」，能不能看到「去手机上删记录」这句话，
+        // 决定这次补配对有没有指望；这里把界面上实际会显示的那条提示落到日志，事后能分清是提示没给还是没照做。
+        Log.i(TAG, "补配对入口触发时的界面提示：${pairingHintFact(stalePairing)}")
         session.start()
         val status = session.status.value
         val failure = status.failure
@@ -1803,6 +1810,30 @@ class WirelessController(
     /** 0.3.23：补配对入口独占期还剩多久（毫秒），没有入口时为 0 */
     private fun lePairingHoldLeft(now: Long): Long =
         if (autoLePairing == null) 0L else (lePairingHoldUntil - now).coerceAtLeast(0L)
+
+    /**
+     * 0.3.24：界面上那条「请先在手机上删除这台车机，再重新扫码或输码配对」到底展示没展示。
+     *
+     * 判定跟着 UI 取文案的条件走（见 WirelessTexts 的 wirelessEndText）：只有状态里的结束原因是
+     * 「手机拒了车机旧配对记录」时才会显示这句。日志里连当前阶段一起带上，免得事后只知道「已展示」，
+     * 却不知道界面停在哪一屏。
+     */
+    private fun pairingHintFact(staleByReason: Boolean = false): String {
+        val ui = mutableState.value
+        val notice = ui.notice
+        val cause = (notice as? WirelessNotice.Ended)?.cause
+        val reason = (cause as? WirelessEndCause.Session)?.reason
+        val staleByNotice = (reason as? WirelessEndReason.AuthFailed)?.failure?.isStalePairingRejected == true
+        // 入口是在失败收尾里开的，那一刻界面状态可能还没刷成「结束」；本次结束原因同样是判定依据。
+        val shown = staleByNotice || staleByReason
+        val source = when {
+            staleByNotice -> "当前界面状态"
+            staleByReason -> "本次结束原因（界面随后刷新）"
+            else -> "无"
+        }
+        return "提示是否展示=${if (shown) "是" else "否"}（判定来源=$source；文案「请先在手机上删除这台车机，" +
+            "再重新扫码或输码配对」），阶段=${ui.phase}，当前提示=$notice"
+    }
 
     // ---------------------------------------------------------------- 前台服务
 

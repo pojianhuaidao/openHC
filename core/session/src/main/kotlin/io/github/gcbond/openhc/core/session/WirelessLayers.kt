@@ -98,6 +98,9 @@ internal class ProductionWirelessLayers(
             override fun feed(data: ByteArray, offset: Int, length: Int) = session.feed(data, offset, length)
             override fun onConnectionClosed() = session.onConnectionClosed()
             override fun onDataChannelEntered() = session.onDataChannelEntered()
+
+            // 0.3.24：无线这一段同样只认首帧视频写下来的真机确认时间。
+            override fun onFirstVideoFrame() = session.onFirstVideoFrame()
         }
     }
 

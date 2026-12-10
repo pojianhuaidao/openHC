@@ -172,6 +172,18 @@ class HiCarAuthSession(
         return actions
     }
 
+    /**
+     * 0.3.24：首帧视频真的解出来了（会话层 `ReceiverSession` 收到第一帧时从这里转进来）。
+     *
+     * 真机确认时间（verifiedAt）只在这一步写：0.3.23 把它写在了 `onDataChannelEntered()` 的写库流程里，
+     * 实机日志里 verifiedAt 比 `PhoneConnected`、`VideoStarted` 还早，等于「记录刚写库就自认已被真机确认」，
+     * 下一次免码回连照样被手机按 Peer(17) 拒掉。
+     *
+     * @return 本次真正写进去的墙钟毫秒；本次会话已经写过、或落库失败时返回 null（调用方据此落日志）。
+     */
+    @Synchronized
+    fun onFirstVideoFrame(): Long? = authenticator?.noteFirstVideoFrame()
+
     /** 认证业务消息（`oper_type=3`）里的一条认证库消息，成功后晚到的那条 ACK 走这里。 */
     private fun onLateAck(text: String): List<HiCarAuthAction> {
         val auth = authenticator ?: return emptyList()

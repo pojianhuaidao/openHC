@@ -41,6 +41,8 @@ class RoundTripTest {
         car.confirmPairing()
         // 0.3.23：真机确认只认「会话真的跑进数据通道」，配对后补上这一步，才算这条记录可用。
         car.noteFullyConnected()
+        // 0.3.24：确认点再往后挪到首帧视频，0.3.23 认的数据通道不再写 verifiedAt，这里补首帧。
+        car.noteFirstVideoFrame()
         return outcome
     }
 

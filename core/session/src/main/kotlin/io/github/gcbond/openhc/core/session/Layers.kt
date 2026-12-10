@@ -69,6 +69,12 @@ internal interface AuthLayer {
 
     /** 会话已经跑进数据通道：配对记录在这时候落库（手机不再发 AUTH_ACK，见 HiCarAuthSession.onDataChannelEntered）。 */
     fun onDataChannelEntered(): List<HiCarAuthAction> = emptyList()
+
+    /**
+     * 0.3.24：首帧视频真的解出来了，会话层在这里把真机确认时间（verifiedAt）交给认证层写。
+     * 返回本次真正写进去的墙钟毫秒；本次会话已经写过、或落库失败时返回 null。
+     */
+    fun onFirstVideoFrame(): Long? = null
 }
 
 internal interface DmsdpLayer {
@@ -134,6 +140,9 @@ internal class ProductionLayers(
 
             // 有线一样不认 AUTH_ACK：业务通道加密就绪时写配对记录（调用点在 ReceiverSession 的 EncryptionEnabled）。
             override fun onDataChannelEntered() = session.onDataChannelEntered()
+
+            // 0.3.24：真机确认时间只认首帧视频（见 HiCarAuthSession.onFirstVideoFrame）。
+            override fun onFirstVideoFrame() = session.onFirstVideoFrame()
         }
     }
 

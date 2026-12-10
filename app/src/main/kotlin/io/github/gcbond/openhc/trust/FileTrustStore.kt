@@ -18,12 +18,19 @@ import java.io.IOException
 class TrustStoreCorruptException(message: String) : IOException(message)
 
 /**
- * 一条配对记录的两个时间戳（见 [FileTrustStore.pairingWrittenAt] / [FileTrustStore.pairingVerifiedAt]）。
+ * 一条配对记录的时间戳（见 [FileTrustStore.pairingWrittenAt] / [FileTrustStore.pairingVerifiedAt]）。
  *
  * @param writtenAt 记录写进库的墙钟毫秒。
- * @param verifiedAt 对端真机确认过的墙钟毫秒；null 表示「写下了但没被真机确认过」。
+ * @param verifiedAt **当前有效**的真机确认时刻（首帧视频建立时写）；null 表示「写下了但没被真机确认过」，
+ *   也包含「确认过但已被显式作废」。
+ * @param voidedVerifiedAt 0.3.24：被显式作废的那次确认时刻。待重配时不静默抹掉历史确认，搬到这里留档，
+ *   只给诊断打印用，不参与任何门禁判定。
  */
-internal data class PairingMeta(val writtenAt: Long, val verifiedAt: Long?)
+internal data class PairingMeta(
+    val writtenAt: Long,
+    val verifiedAt: Long?,
+    val voidedVerifiedAt: Long? = null,
+)
 
 /**
  * 应用私有目录里的信任库：一个目录里一个文件，内容是 core:auth 的版本化格式（[TrustStoreCodec]），
@@ -109,7 +116,15 @@ class FileTrustStore private constructor(
 
     @Synchronized
     override fun markReconnectPending(serviceId: ServiceId, authId: ByteArray) {
-        if (reconnectPending.add(authId.toHex())) persistPending()
+        val hex = authId.toHex()
+        if (reconnectPending.add(hex)) persistPending()
+        // 0.3.24：显式作废而不是静默清掉——原确认时刻搬到 voidedVerifiedAt 留档，当前有效确认时刻清空，
+        // 免码门禁从此不认这条记录；导出头部也能同时说出「原确认时间」和「已作废」。
+        val old = pairingMeta[hex]
+        if (old != null && old.verifiedAt != null) {
+            pairingMeta[hex] = old.copy(verifiedAt = null, voidedVerifiedAt = old.verifiedAt)
+            persistPairingMeta()
+        }
     }
 
     @Synchronized
@@ -143,6 +158,11 @@ class FileTrustStore private constructor(
     override fun pairingVerifiedAt(serviceId: ServiceId, authId: ByteArray): Long? =
         pairingMeta[authId.toHex()]?.verifiedAt
 
+    /** 0.3.24：被作废的那次确认时刻，只给诊断用（不参与门禁）。 */
+    @Synchronized
+    override fun pairingVoidedVerifiedAt(serviceId: ServiceId, authId: ByteArray): Long? =
+        pairingMeta[authId.toHex()]?.voidedVerifiedAt
+
     /** 0.3.23：0x8080 拒绝点与诊断导出要能说出“本机到底存了几条配对记录” */
     @Synchronized
     override fun peerRecordCount(): Int = memory.snapshot().peers.size
@@ -150,8 +170,11 @@ class FileTrustStore private constructor(
     @Synchronized
     override fun markPairingWritten(serviceId: ServiceId, authId: ByteArray, wallClockMillis: Long) {
         val hex = authId.toHex()
-        // 重新配对时保留旧的确认时刻：本次还没确认，但「这台手机曾经确认过」不该被抹掉。
-        pairingMeta[hex] = PairingMeta(wallClockMillis, pairingMeta[hex]?.verifiedAt)
+        val old = pairingMeta[hex]
+        // 0.3.24：写库不算确认。本次写库后 verifiedAt 必须为空，等首帧视频建立才置位；
+        // 旧的确认时刻不抹掉，搬到 voidedVerifiedAt 留档（「这台手机曾经确认过」仍可查，但不再生效）。
+        val voided = old?.verifiedAt ?: old?.voidedVerifiedAt
+        pairingMeta[hex] = PairingMeta(wallClockMillis, null, voided)
         persistPairingMeta()
     }
 
@@ -159,7 +182,8 @@ class FileTrustStore private constructor(
     override fun markPairingVerified(serviceId: ServiceId, authId: ByteArray, wallClockMillis: Long) {
         val hex = authId.toHex()
         val written = pairingMeta[hex]?.writtenAt ?: wallClockMillis
-        pairingMeta[hex] = PairingMeta(written, wallClockMillis)
+        // 有了新的有效确认，旧的作废记录不再有诊断价值。
+        pairingMeta[hex] = PairingMeta(written, wallClockMillis, null)
         persistPairingMeta()
     }
 
@@ -168,7 +192,7 @@ class FileTrustStore private constructor(
         val hex = authId.toHex()
         val old = pairingMeta[hex] ?: return
         if (old.verifiedAt == null) return
-        pairingMeta[hex] = PairingMeta(old.writtenAt, null)
+        pairingMeta[hex] = old.copy(verifiedAt = null, voidedVerifiedAt = old.verifiedAt)
         persistPairingMeta()
     }
 
@@ -188,7 +212,9 @@ class FileTrustStore private constructor(
                 if (!hex.all { c -> c.isDigit() || c in 'a'..'f' }) return@forEach
                 val written = parts[1].toLongOrNull() ?: return@forEach
                 val verified = parts.getOrNull(2)?.takeIf { it != "-" }?.toLongOrNull()
-                out[hex] = PairingMeta(written, verified)
+                // 0.3.24 起第 4 列是「被作废的确认时刻」；老的 2/3 列文件照旧读得进来（缺列即无作废记录）。
+                val voided = parts.getOrNull(3)?.takeIf { it != "-" }?.toLongOrNull()
+                out[hex] = PairingMeta(written, verified, voided)
             }
         } catch (e: IOException) {
             out.clear()
@@ -203,7 +229,8 @@ class FileTrustStore private constructor(
                 ""
             } else {
                 pairingMeta.entries.joinToString(separator = "\n", postfix = "\n") { entry ->
-                    "${entry.key} ${entry.value.writtenAt} ${entry.value.verifiedAt ?: "-"}"
+                    val meta = entry.value
+                    "${entry.key} ${meta.writtenAt} ${meta.verifiedAt ?: "-"} ${meta.voidedVerifiedAt ?: "-"}"
                 }
             }
             writeAtomically(pairingMetaFile, text.toByteArray(Charsets.UTF_8))
@@ -273,6 +300,8 @@ class FileTrustStore private constructor(
         val writtenAt: Long?,
         val verifiedAt: Long?,
         val reconnectPending: Boolean,
+        /** 0.3.24：被作废的历史真机确认时间（待重配/重新写库时搬过去的那个），只用于诊断。 */
+        val voidedVerifiedAt: Long? = null,
     )
 
     /** 所有还信任的配对记录的诊断快照，按对端 id 排序（顺序稳定，两次导出能直接 diff）。 */
@@ -284,6 +313,7 @@ class FileTrustStore private constructor(
             writtenAt = pairingMeta[hex]?.writtenAt,
             verifiedAt = pairingMeta[hex]?.verifiedAt,
             reconnectPending = hex in reconnectPending,
+            voidedVerifiedAt = pairingMeta[hex]?.voidedVerifiedAt,
         )
     }.sortedBy { it.peerId }
 
