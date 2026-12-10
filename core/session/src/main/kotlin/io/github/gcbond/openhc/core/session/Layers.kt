@@ -38,6 +38,17 @@ internal interface Layers {
 
     /** 手机通告投屏端口时创建；视频帧同步交给 [sink]。 */
     fun hisight(sessionKey: ByteArray, sink: AccessUnitSink): HiSightLayer
+
+    /**
+     * 0.3.25：首帧视频解出来时把真机确认时间交给认证层写。
+     *
+     * 有线与正式层默认没有可转的目标（有线走 [ReceiverSession] 自己的 [AuthLayer]）；
+     * 无线则由 [WifiPhaseLayers] 转给蓝牙阶段那次认证的认证层——无线认证发生在蓝牙阶段，
+     * WiFi 阶段新建的会话自己没有认证层。
+     *
+     * 返回本次真正写进去的墙钟毫秒；没有可写目标或已写过时返回 null。
+     */
+    fun onFirstVideoFrame(): Long? = null
 }
 
 internal sealed class NearbyOutput {
