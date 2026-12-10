@@ -237,7 +237,7 @@ class ReceiverSessionTest {
                 "dmsdp.controlListenerReady(40003)", "dmsdp.onConnected(CONTROL)", "dmsdp.feed(CONTROL,crypto)",
                 "dmsdp.feed(CONTROL,display)", "hisight.create", "hisight.start", "hisight.feedControl(setup)",
                 "hisight.onVideoConnected", "hisight.onRemoteControlConnected", "hisight.feedControl(play-ok)",
-                "hisight.feedVideo(5)", "hisight.feedVideo(5)",
+                "hisight.feedVideo(5)", "auth.firstFrame", "hisight.feedVideo(5)",
             ),
             d.layers.calls,
         )
