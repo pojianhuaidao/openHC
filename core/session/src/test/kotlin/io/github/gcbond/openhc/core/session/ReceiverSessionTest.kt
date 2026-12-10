@@ -219,7 +219,11 @@ class ReceiverSessionTest {
         assertEquals(listOf("event PlayAccepted"), d.data(SessionChannel.HISIGHT_CONTROL, "play-ok"))
 
         // 视频帧原样交给回调（同一个对象，不复制），第一帧时报开始出画面。
-        assertEquals(listOf("event VideoStarted(1280x720@30)"), d.data(SessionChannel.VIDEO, "frame"))
+        // 0.3.24：首帧还会在 AUTH 层先落一条诊断（真机确认时间写入 verifiedAt=…），测试辅助把诊断记为 "diag"。
+        // 这里只锁定 VideoStarted 必须是末项，前面允许诊断行，不锁诊断条数。
+        val firstFrameOut = d.data(SessionChannel.VIDEO, "frame")
+        assertEquals("event VideoStarted(1280x720@30)", firstFrameOut.last())
+        assertTrue(firstFrameOut.dropLast(1).all { it == "diag" }, firstFrameOut.toString())
         assertEquals(emptyList(), d.data(SessionChannel.VIDEO, "frame"))
         assertEquals(2, frames.size)
         assertSame(d.layers.hisight.unit, frames[0])
