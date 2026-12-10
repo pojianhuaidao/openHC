@@ -108,6 +108,14 @@ internal class FakeLayers : Layers {
         hisight.sink = sink
         return hisight
     }
+
+    /** 0.3.25：首帧视频时编排层会问这一层要真机确认；默认不给（等价于「没接上认证层」）。 */
+    var firstFrameCalls = 0
+
+    override fun onFirstVideoFrame(): Long? {
+        firstFrameCalls++
+        return null
+    }
 }
 
 /** 假的 nearby：手机发来的字节当成文本命令，交给 [onFeed] 决定输出。 */
@@ -184,6 +192,16 @@ internal class FakeAuth(private val calls: MutableList<String>) : AuthLayer {
         calls += "auth.closed"
         if (succeeded) return emptyList()
         return listOf(HiCarAuthAction.Failed(AuthFailure.ConnectionClosed(false)))
+    }
+
+    /** 0.3.25：首帧视频的真机确认。默认给出一个合成的确认时刻，置 null 表示「已写过 / 落库失败」。 */
+    var firstFrameAt: Long? = 1_767_312_500_000L
+    var firstFrameCalls = 0
+
+    override fun onFirstVideoFrame(): Long? {
+        firstFrameCalls++
+        calls += "auth.firstFrame"
+        return firstFrameAt
     }
 }
 

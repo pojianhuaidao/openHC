@@ -25,8 +25,14 @@ internal interface WirelessLayers {
     /** 手机连上认证子通道时创建；[pinCode] 是二维码和屏幕上的连接码。 */
     fun auth(pinCode: String): AuthLayer
 
-    /** WiFi 阶段内嵌的有线编排器用的各层；[config] 是按车机 WiFi 地址建的配置。 */
-    fun wifiPhase(config: ReceiverConfig): Layers
+    /**
+     * WiFi 阶段内嵌的有线编排器用的各层；[config] 是按车机 WiFi 地址建的配置。
+     *
+     * [auth] 是蓝牙阶段那次认证用的 AuthLayer（0.3.25 起必传）：WiFi 阶段不重建认证层，
+     * 但「首帧视频 = 真机确认」这一步必须落到蓝牙阶段那一个认证会话上，否则 verifiedAt
+     * 永远写不进去（0.3.24 实测故障：无线投屏成功也不写确认，下次免码回连必被 NotTrusted 拒）。
+     */
+    fun wifiPhase(config: ReceiverConfig, auth: AuthLayer? = null): Layers
 }
 
 /** 蓝牙控制通道上 nearby 层的输出（nearby 的事件只能由它自己构造，这里转一层）。 */
@@ -104,17 +110,27 @@ internal class ProductionWirelessLayers(
         }
     }
 
-    override fun wifiPhase(config: ReceiverConfig): Layers = WifiPhaseLayers(config, ProductionLayers(config, audio))
+    override fun wifiPhase(config: ReceiverConfig, auth: AuthLayer?): Layers =
+        WifiPhaseLayers(config, ProductionLayers(config, audio), auth)
 }
 
 /** WiFi 阶段：nearby 换成 WiFi 控制通道（车机先当一次握手发起方、不报 TLV7），其余各层与有线相同。 */
 internal class WifiPhaseLayers(
     private val config: ReceiverConfig,
     private val base: Layers = ProductionLayers(config),
+    private val auth: AuthLayer? = null,
 ) : Layers by base {
     override fun nearby(): NearbyLayer = NearbyAdapter(
         NearbySession(config.identity.host, config.identity.nearbyKeys, config.bluetoothAddress, config.random, NearbyLink.WIFI),
     )
+
+    /**
+     * 0.3.25：WiFi 阶段不再新建认证层，「首帧视频 = 真机确认」一律转给蓝牙阶段那一个认证会话。
+     *
+     * 不这么转的话，内嵌 ReceiverSession 的 `auth` 在无线路径上永远为 null（认证走的是蓝牙子通道，
+     * 手机不会连 WiFi 上的业务 19 端口），首帧确认写不进去，`verifiedAt` 恒为空、免码门禁恒不通过。
+     */
+    override fun onFirstVideoFrame(): Long? = auth?.onFirstVideoFrame()
 }
 
 /** 把蓝牙控制通道上 nearby 层的动作和事件转成 [BluetoothOutput]。 */

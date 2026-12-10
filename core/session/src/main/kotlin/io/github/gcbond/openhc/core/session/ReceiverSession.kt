@@ -813,18 +813,27 @@ class ReceiverSession internal constructor(
             // 0.3.24：首帧视频真的解出来了。这是整条链路里唯一「手机确实把车机当已配对设备、并且真投上屏」
             // 的证据，所以真机确认时间（verifiedAt）只在这里置位，写库流程里不再就地确认。
             // 置位处单独落一条日志，与「配对记录已写入」分开点，方便核对 verifiedAt 落在哪一刻。
-            val authRef = auth
-            val verifiedAt = authRef?.onFirstVideoFrame()
+            //
+            // 0.3.25：无线路径的认证在蓝牙子通道上做完，手机不会连本会话的业务 19 端口，`auth` 恒为 null；
+            // 这时回落到 layers.onFirstVideoFrame()，由 WiFi 阶段把确认转发给蓝牙那次认证会话
+            // （否则 0.3.24 实测：无线投屏成功也不写 verifiedAt，下次免码回连必被 NotTrusted 拒）。
+            val ownedAuth = auth
+            val verifiedAt = ownedAuth?.onFirstVideoFrame() ?: layers.onFirstVideoFrame()
             when {
-                authRef == null -> diag(SessionLayer.AUTH, "首帧视频已建立，但没有认证层，本次不写真机确认时间", out)
                 verifiedAt != null -> diag(
                     SessionLayer.AUTH,
-                    "真机确认时间写入 verifiedAt=$verifiedAt（首帧视频已建立）",
+                    "真机确认时间写入 verifiedAt=$verifiedAt（首帧视频已建立，来源=" +
+                        (if (ownedAuth != null) "本会话认证层" else "蓝牙阶段认证层") + "）",
+                    out,
+                )
+                ownedAuth != null -> diag(
+                    SessionLayer.AUTH,
+                    "真机确认时间没写入 verifiedAt（本次会话已写过或落库失败）",
                     out,
                 )
                 else -> diag(
                     SessionLayer.AUTH,
-                    "真机确认时间没写入 verifiedAt（本次会话已写过或落库失败）",
+                    "真机确认时间没写入 verifiedAt（本会话没有认证层，蓝牙阶段认证层也没给出：已写过或落库失败）",
                     out,
                 )
             }

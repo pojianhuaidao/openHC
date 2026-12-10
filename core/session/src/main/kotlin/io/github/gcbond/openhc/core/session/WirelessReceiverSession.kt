@@ -829,7 +829,14 @@ class WirelessReceiverSession internal constructor(
         val net = checkNotNull(networkInfo)
         val key = checkNotNull(sessionKey) { "认证成功之前不该进 WiFi 阶段" }
         val phaseConfig = config.wifiPhaseConfig(net.localIp)
-        wired = ReceiverSession(phaseConfig, videoSink, layers.wifiPhase(phaseConfig), ControlLink.wifi(net.localIp, key, phoneVersion), ids)
+        // 0.3.25：把蓝牙阶段这个认证会话原样交给 WiFi 阶段——首帧视频要靠它写 verifiedAt。
+        wired = ReceiverSession(
+            phaseConfig,
+            videoSink,
+            layers.wifiPhase(phaseConfig, auth),
+            ControlLink.wifi(net.localIp, key, phoneVersion),
+            ids,
+        )
         // 内嵌的编排器已经拿到自己的副本。
         wipeKey()
         routeWired(nowMillis, out) { it.start(nowMillis) }

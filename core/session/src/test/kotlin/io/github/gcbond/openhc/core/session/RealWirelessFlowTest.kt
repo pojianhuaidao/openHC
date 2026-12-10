@@ -91,8 +91,8 @@ class RealWirelessFlowTest {
 
         override fun bluetoothNearby(initiator: Boolean) = real.bluetoothNearby(initiator)
         override fun auth(pinCode: String) = fake.auth(pinCode)
-        override fun wifiPhase(config: ReceiverConfig): Layers = object : Layers by fake.wifi {
-            override fun nearby() = WifiPhaseLayers(config).nearby()
+        override fun wifiPhase(config: ReceiverConfig, auth: AuthLayer?): Layers = object : Layers by fake.wifi {
+            override fun nearby() = WifiPhaseLayers(config, fake.wifi, auth).nearby()
         }
     }
 

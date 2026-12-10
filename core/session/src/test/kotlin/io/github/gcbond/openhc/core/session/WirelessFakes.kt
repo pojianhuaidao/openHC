@@ -160,6 +160,9 @@ internal class FakeWirelessLayers : WirelessLayers {
     var authPin: String? = null
     var wifiConfig: ReceiverConfig? = null
 
+    /** 0.3.25：WiFi 阶段拿到的认证层（应当就是蓝牙阶段那一个 [auth]）。 */
+    var wifiAuth: AuthLayer? = null
+
     init {
         // WiFi 控制通道上：`dmsdp?` 握手完成并请求业务 20（通道 3），`auth?` 请求业务 19。
         wifi.nearby.onFeed = { text ->
@@ -183,9 +186,11 @@ internal class FakeWirelessLayers : WirelessLayers {
         return auth
     }
 
-    override fun wifiPhase(config: ReceiverConfig): Layers {
+    override fun wifiPhase(config: ReceiverConfig, auth: AuthLayer?): Layers {
         calls += "wifi.create(${config.localIp})"
         wifiConfig = config
+        // 0.3.25：记下无线阶段拿到的是不是蓝牙那次认证的同一个对象，测试据此断言首帧确认能落回去。
+        wifiAuth = auth
         return wifi
     }
 }

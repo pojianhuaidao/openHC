@@ -11,6 +11,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** 用假的层和假的平台结果驱动无线编排器：交接顺序、各步的拒绝与超时、结束时的关闭顺序。 */
@@ -661,6 +662,33 @@ class WirelessReceiverSessionTest {
         ok.toWifiConnected()
         ok.layers.wifi.nearby.nextTickAtMillis = 6_000
         assertEquals(6_000L, ok.session.nextTickAtMillis)
+    }
+
+    /**
+     * 0.3.25 回归：WiFi 阶段必须拿到蓝牙阶段那一个认证会话。
+     *
+     * 0.3.24 里 WiFi 阶段自己新建层，内嵌编排器的 `auth` 恒为空，首帧视频写不进 verifiedAt，
+     * 投屏成功也照样判「没有真机确认」，下次免码回连必被 NotTrusted 拒。
+     */
+    @Test
+    fun wifiPhaseHandsTheBluetoothAuthSessionOver() {
+        val d = Driver()
+        d.toWifiConnected()
+        assertSame(d.layers.auth, d.layers.wifiAuth)
+    }
+
+    /** 0.3.25：WiFi 阶段的「首帧 = 真机确认」转给蓝牙认证会话，不再落到自己新建的认证层上。 */
+    @Test
+    fun wifiPhaseForwardsFirstFrameToBluetoothAuth() {
+        val auth = FakeAuth(ArrayList())
+        val wifi = FakeLayers()
+        val layers = WifiPhaseLayers(Synthetic.config(), wifi, auth)
+        assertEquals(auth.firstFrameAt, layers.onFirstVideoFrame())
+        assertEquals(1, auth.firstFrameCalls, "确认要问蓝牙那次认证")
+        assertEquals(0, wifi.firstFrameCalls, "不该再问 WiFi 阶段自己新建的认证层")
+
+        // 没有蓝牙认证层（例如只跑有线）时不给确认，避免凭空造一个 verifiedAt。
+        assertNull(WifiPhaseLayers(Synthetic.config(), FakeLayers(), null).onFirstVideoFrame())
     }
 
     @Test

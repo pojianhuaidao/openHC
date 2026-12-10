@@ -1,3 +1,10 @@
+## 未发布（0.3.25）
+
+- 修复（0.3.24 里免码回连仍然失败，`verifiedAt` 依旧为空）：根因是无线链路把认证工作拆在了两个会话里——蓝牙阶段完成认证、拿到的是蓝牙阶段的 `AuthLayer`；进 WiFi 阶段时新建的内嵌 `ReceiverSession` 里 `auth` 只在有线业务 19 端口那条路上赋值，无线永远为 `null`，于是无线首帧走到 `onFirstVideoFrame()` 时没有认证层可写，日志里那句「首帧视频已建立，但没有认证层，本次不写真机确认时间」就是这么来的。现在 `WirelessLayers.wifiPhase()` 增加 `auth` 参数，`WirelessReceiverSession.startWifiPhase()` 把蓝牙阶段的认证层交下去，`WifiPhaseLayers.onFirstVideoFrame()` 转调该认证层，无线首帧终于能写出真机确认时间。
+- 修复（首帧确认回落）：`ReceiverSession.feedVideo()` 优先用本会话认证层写确认时间，取不到时回落到 `layers.onFirstVideoFrame()`，日志区分「本会话认证层 / 蓝牙阶段认证层」，避免以后再出现静默不写库。
+- 修复（可信台数与门禁口径不一致）：`FileTrustStore.trustedPeerCount` 原先只排除待重配的记录，与「有真机确认才算可信」的门禁判定不一致，会出现台数显示比实际可免码的多。现改为与门禁同口径：`verifiedAt` 为空的一律不计入。
+- 测试：新增 `wifiPhaseHandsTheBluetoothAuthSessionOver()`、`wifiPhaseForwardsFirstFrameToBluetoothAuth()`（蓝牙认证层确实被交到 WiFi 阶段且首帧确认被转写）、`trustedCountOnlyCountsFirstFrameConfirmedPeers()`（未确认记录不计入可信台数）；`FakeWirelessLayers` / `FakeAuth` / `FakeLayers` / `HybridLayers` 补齐认证层与首帧记录的桩。
+
 ## 未发布（0.3.23）
 
 - 修复（重启之后免码回连一律被 `0x8080` / `Peer(17)` 拒，只能每次重新输码）：`0x8080` 分析下来，问题不在「回滚」而在「一开始就不该按已信任去连」——本机把「记录写下过」当成了「手机认可过」。现在「可用配对记录」的门禁多一道真机确认判定：只有写入时间、还没有真机确认时间（`verifiedAt` 为空）的记录不再算可用，不再发起 `TRUSTED_RECONNECT`，直接按未配对走 `PIN_PAIRING` 或二维码 + 配对码，把「拿一条手机从没认可过的记录去敲免码回连」这条路先堵死；这类记录被跳过的原因会写进日志与诊断，不再静默降级。
