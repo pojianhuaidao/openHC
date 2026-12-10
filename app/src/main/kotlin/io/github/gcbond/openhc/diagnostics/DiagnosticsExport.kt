@@ -265,10 +265,8 @@ internal object DiagnosticsExport {
 
     private fun yesNo(value: Boolean) = if (value) "是" else "否"
 
-    private companion object {
-        /** 和 [io.github.gcbond.openhc.wireless.WirelessController] 里用的信任库目录同名（那边是 private，取不到）。 */
-        const val TRUST_DIR = "trust"
-    }
+    /** 和 [io.github.gcbond.openhc.wireless.WirelessController] 里用的信任库目录同名（那边是 private，取不到）。 */
+    private const val TRUST_DIR = "trust"
 
     private fun describe(e: Throwable): String = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
 }
