@@ -74,6 +74,8 @@ class WirelessHandshakeTest {
         assertTrue(pairing.isFinished)
         // 实机上手机不发 AUTH_ACK（0x0012）：配对记录挂在「会话跑进数据通道」这一步。
         pairing.onDataChannelEntered()
+        // 0.3.24：写库不再等于真机确认，确认时间只由首帧视频写；这里补上首帧，模拟「真投上屏了」。
+        pairing.onFirstVideoFrame()
 
         val s = wirelessSession(store, Vectors.string(Vectors.scenario("sts"), "carSeed"))
         val first = s.feed(bytes(handshake(hasPin = false, usb = false)))

@@ -58,6 +58,8 @@ class HiCarAuthSessionTest {
         // 实机上手机不发 AUTH_ACK（0x0012）：配对记录挂在「会话跑进数据通道」这一步。
         s.onDataChannelEntered()
         assertEquals(1, store.snapshot().peers.size)
+        // 0.3.24：写库不再等于真机确认，确认时间只由首帧视频写；这里补上首帧，模拟「真投上屏了」。
+        s.onFirstVideoFrame()
         return store
     }
 
