@@ -77,12 +77,22 @@ class FileTrustStore private constructor(
 
     /**
      * 「可信且不在待重配」的设备台数。界面判定（首页只摆二维码、设置页「已连接设备」）一律用这个口径，
-     * 和认证层 `findPeer(...).takeIf { !isReconnectPending(...) && pairingVerifiedAt != null }` 保持同一套标准。
+     * 和认证层 `findPeer(...).takeIf { !isReconnectPending(...) }` 保持同一套标准。
      *
-     * 0.3.25：补上 verifiedAt 这一条。0.3.24 只过滤了「待重配」，于是出现日志里同时说
-     * 「可信免码 1 台」和「verifiedAt 为空，本次按未配对处理」的矛盾，界面也把用不了的手机当成可用。
+     * 0.3.25：这里**不**加 verifiedAt 条件。0.3.24 及更早写下的记录 verifiedAt 一律为空，
+     * 升级后若按「确认时刻存在」判定，老用户会瞬间变成 0 台可信（首页退化成只摆二维码）。
+     * 真想看「真正过得了免码门禁几台」用 [verifiedPeerCount]。
      */
     val trustedPeerCount: Int
+        @Synchronized get() = memory.snapshot().peers.count { it.authId.toHex() !in reconnectPending }
+
+    /**
+     * 真正过得了免码门禁的台数：确认时刻存在、且不在待重配。
+     *
+     * 0.3.25 新增，只用于日志和排查（0.3.24 的日志里出现过「可信免码 1 台」与
+     * 「verifiedAt 为空，本次按未配对处理」并排的矛盾），不参与界面判定。
+     */
+    val verifiedPeerCount: Int
         @Synchronized get() = memory.snapshot().peers.count { peer ->
             val hex = peer.authId.toHex()
             hex !in reconnectPending && pairingMeta[hex]?.verifiedAt != null

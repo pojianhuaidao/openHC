@@ -910,7 +910,7 @@ class WirelessController(
             "第 ${current.id} 次无线连接（${when (kind) { Kind.AUTO -> "等已配对的手机回连"; Kind.RECONNECT -> "车机主动回连"; Kind.MANUAL -> "用户开始" }}）：" +
                 "蓝牙地址来源 ${bluetooth.source}，deviceId ${config.deviceId.take(4)}…，" +
                 "画布 ${display.width}x${display.height}@${display.fps} dpi ${display.dpi}（界面大小 ${settings.uiScalePercent}%），系统 ${Build.VERSION.SDK_INT}，$wifi，" +
-                "已配对手机 ${trustStore.peerCount} 台（其中可信免码 ${trustStore.trustedPeerCount} 台），声音 ${audio ?: "关"}，手机加入的网络 WiFi 直连组，" +
+                "已配对手机 ${trustStore.peerCount} 台（其中可信免码 ${trustStore.trustedPeerCount} 台，已过真机确认 ${trustStore.verifiedPeerCount} 台），声音 ${audio ?: "关"}，手机加入的网络 WiFi 直连组，" +
                 "广播 ${beacon?.let { "开（重新发布 ${it.republishMillis / 1000} 秒，GATT ${if (it.gatt) "开" else "关"}${if (it.declareRandomAddress) "，声明随机地址" else ""}）" } ?: "不发"}" +
                 (dial?.let { "，同时车机拨手机（${MacText.mask(it.address)}）" } ?: ""),
         )

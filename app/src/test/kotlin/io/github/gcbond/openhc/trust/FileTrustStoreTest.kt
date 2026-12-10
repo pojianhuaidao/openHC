@@ -182,22 +182,23 @@ class FileTrustStoreTest {
      * 0.3.24 只过滤「待重配」，于是同一份库里同时说「可信免码 1 台」和「verifiedAt 为空，按未配对处理」。
      */
     @Test
-    fun trustedCountOnlyCountsFirstFrameConfirmedPeers() {
+    fun verifiedCountOnlyCountsFirstFrameConfirmedPeers() {
         val store = FileTrustStore.open(dir)
         store.commitPairing(identity(), peer(phoneA))
         assertEquals(1, store.peerCount)
-        assertEquals(0, store.trustedPeerCount, "只有配对记录、没有首帧确认，不算可信免码")
+        assertEquals(0, store.verifiedPeerCount, "只有配对记录、没有首帧确认，过不了免码门禁")
+        assertEquals(1, store.trustedPeerCount, "界面台数沿用老口径，不因升级瞬间清零")
 
         store.markPairingWritten(service, phoneA, 1_000L)
-        assertEquals(0, store.trustedPeerCount, "写库不等于真机确认")
+        assertEquals(0, store.verifiedPeerCount, "写库不等于真机确认")
 
         store.markPairingVerified(service, phoneA, 2_000L)
-        assertEquals(1, store.trustedPeerCount, "首帧确认后才算可用")
+        assertEquals(1, store.verifiedPeerCount, "首帧确认后才算过得了门禁")
 
         // 换一份重新打开也认这个口径（确认时刻是落盘的）。
-        assertEquals(1, FileTrustStore.open(dir).trustedPeerCount)
+        assertEquals(1, FileTrustStore.open(dir).verifiedPeerCount)
 
         store.markReconnectPending(service, phoneA)
-        assertEquals(0, store.trustedPeerCount, "标了待重配就不可用")
+        assertEquals(0, store.verifiedPeerCount, "标了待重配就不可用")
     }
 }
