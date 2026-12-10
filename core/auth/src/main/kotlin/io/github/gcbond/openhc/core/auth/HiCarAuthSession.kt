@@ -129,9 +129,8 @@ class HiCarAuthSession(
             if (auth != null && !framer.hasPendingData && auth.hasPendingPairing) {
                 return listOf(
                     HiCarAuthAction.Note(
-                        "手机关掉了认证子通道：配对记录还没写，等会话真跑进数据通道才写" +
-                            "（实机上手机就是关完认证子通道才来谈数据通道）。要是这次后面没跑起来，它下次按免码回连来时" +
-                            "本机没有它的记录，界面直接给二维码 + 配对码",
+                        "配对写库还没被真机确认，本次会话已结束。" +
+                            "请在手机上删除本车机后重新扫码或输码，走一次完整配对。",
                     ),
                 )
             }
@@ -159,10 +158,13 @@ class HiCarAuthSession(
         if (!succeeded) return emptyList()
         val actions = ArrayList<HiCarAuthAction>(1)
         if (auth.hasPendingPairing) {
-            actions += if (auth.confirmPairing()) {
-                HiCarAuthAction.Note("会话已进入数据通道：本次配对确认，配对记录已写入")
+            val confirmed = auth.confirmPairing()
+            // 0.3.23：把回读公钥 / 写库结果的人话细节一并落到日志里，便于自证
+            val detail = auth.pairingDetail
+            actions += if (confirmed) {
+                HiCarAuthAction.Note("配对写库完成" + (detail?.let { "：$it" } ?: ""))
             } else {
-                HiCarAuthAction.Note("会话已进入数据通道，但配对记录没写进库：本次按没配对处理，下次请手机端删掉这台车机再重配")
+                HiCarAuthAction.Note("配对写库失败" + (detail?.let { "：$it" } ?: ""))
             }
         }
         // 这次是完整成功的（免码回连也一样）：「待重配」标记到这里才清，见 [AccessoryAuthenticator.noteFullyConnected]。
@@ -246,7 +248,8 @@ class HiCarAuthSession(
         val auth = authenticators.create(AccessoryAuthConfig(config.service, config.selfAuthId, deviceId, pin))
         val note = HiCarAuthAction.Note(
             "手机握手：$flags；本机有这台手机的可用配对记录=${auth.peerTrusted}" +
-                if (auth.peerReconnectPending) "；这台手机在待重配" else "",
+                (if (auth.peerReconnectPending) "；这台手机在待重配" else "") +
+                (auth.pairingDetail?.let { "；$it" } ?: ""),
         )
         if (!hasPin && !auth.peerTrusted) {
             // 手机要求免码回连，但本机没有它的信任记录。
@@ -262,11 +265,14 @@ class HiCarAuthSession(
             // 所以先把握手应答帧回出去，让手机推进；认证库仍不建（本机没有它的配对记录），
             // 手机若接着按免码回连发认证数据，按未信任结束，界面据此提示删旧记录重扫码。
             untrustedReconnect = true
-            val why = if (auth.peerReconnectPending) {
-                "这台手机在待重配（上次免码回连被它拒了，两边密钥已对不上）：" +
+            // 0.3.23：只有写库时间、没被真机确认过的记录（verifiedAt 为空）也落在这一支里，按未配对处理，
+            // 日志要说清是「写了库但没被真机确认」还是「完全没有记录」，这两种情况下一步查的地方不一样。
+            val why = when {
+                auth.peerReconnectPending -> "这台手机在待重配（上次免码回连被它拒了，两边密钥已对不上）：" +
                     "先回握手应答帧，再等它在同一条连接上改走输码；手机上要先删掉本车机"
-            } else {
-                "本机没有这台手机的配对记录：先回握手应答帧，再等它在同一条连接上改走输码"
+                auth.pairingDetail != null -> "本机这台手机只有写库记录、没被真机确认过（${auth.pairingDetail}）：" +
+                    "先回握手应答帧，再等它在同一条连接上改走输码；手机上要先删掉本车机"
+                else -> "本机没有这台手机的配对记录：先回握手应答帧，再等它在同一条连接上改走输码"
             }
             return listOfNotNull(
                 repeat,
@@ -343,7 +349,8 @@ class HiCarAuthSession(
                     if (failure is AuthFailure.Peer && mode == AuthMode.TRUSTED_RECONNECT) {
                         actions += HiCarAuthAction.Note(
                             "免码回连被手机拒绝（errorCode=${failure.errorCode}）：本机这台的记录保留并标记为待重配，" +
-                                "下次它按免码回连来时按未信任处理，界面直接给二维码 + 配对码",
+                                "真机确认时间=" + (failure.verifiedAt ?: "无") +
+                                "，信任库记录数=" + (failure.recordCount ?: -1),
                         )
                     }
                     actions += HiCarAuthAction.Failed(failure)

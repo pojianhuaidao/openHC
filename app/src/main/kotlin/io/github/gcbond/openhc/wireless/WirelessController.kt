@@ -225,6 +225,9 @@ class WirelessController(
     /** 0.3.22：被手机拒绝后自动开的补配对入口。只来自 [openAutoLePairing]，认证跑通或再次失败时换掉。 */
     private var autoLePairing: LePairingSession? = null
 
+    /** 0.3.23：0x180F 补配对入口的独占截止时刻，期间暂停无线自动重连的退避重开 */
+    private var lePairingHoldUntil = 0L
+
     /**
      * 热点提前开好：认证通过才申请时正赶上手机关掉自己的热点、车机 WiFi 刚断，实测安卓 10 车机上系统一直不回话。
      * 什么时候开、什么时候关见 [syncHotspotStandby]。
@@ -1723,13 +1726,22 @@ class WirelessController(
             manualReopenTask = null
             return false
         }
-        val gap = MANUAL_REOPEN_MIN_GAP_MS shl manualReopenTimes.coerceAtMost(4)
+        val holdLeft = lePairingHoldLeft(now)
+        val baseGap = MANUAL_REOPEN_MIN_GAP_MS shl manualReopenTimes.coerceAtMost(4)
+        // 0.3.23：入口独占期内把重开推到独占期结束之后再试
+        val gap = if (holdLeft > 0L) maxOf(baseGap, holdLeft + LE_PAIRING_HOLD_MS) else baseGap
         manualReopenTimes++
         manualReopenedAt = now
         manualReopenTask?.let { handler.removeCallbacks(it) }
         val task = Runnable {
             manualReopenTask = null
             if (attempt != null || waitingForUi) return@Runnable
+            // 0.3.23：补配对入口还在独占期就不重开，免得覆盖 0x180F 带名广播
+            val holdNow = SystemClock.elapsedRealtime()
+            if (lePairingHolding(holdNow)) {
+                Log.i(TAG, "补配对入口独占中（还剩 ${lePairingHoldLeft(holdNow)} 毫秒），本次不自动重连")
+                return@Runnable
+            }
             Log.i(TAG, "失败后 ${gap} 毫秒重开（第 ${manualReopenTimes} 次）：$why")
             begin(Kind.MANUAL)
             if (attempt == null) refreshIdleStatus("上一次连接失败")
@@ -1757,6 +1769,9 @@ class WirelessController(
         autoLePairing?.close("上一轮自动补配对作废：$why")
         val session = LePairingSession(app)
         autoLePairing = session
+        // 0.3.23：补配对入口进入独占期，先把排着的退避重开撤掉，别让它 1 秒后又把 0x180F 盖掉
+        lePairingHoldUntil = SystemClock.elapsedRealtime() + LE_PAIRING_HOLD_MS
+        cancelManualReopen()
         Log.i(TAG, "自动开补配对入口（0x180F 带名广播），等手机重新扫码/输码：$why")
         session.start()
         val status = session.status.value
@@ -1770,6 +1785,8 @@ class WirelessController(
     private fun closeAutoLePairing(why: String) {
         val session = autoLePairing ?: return
         autoLePairing = null
+        // 0.3.23：入口关了，独占期一并结束，后续失败可以正常退避重开
+        lePairingHoldUntil = 0L
         Log.i(TAG, "关掉自动开的补配对入口（$why）")
         session.close(why)
     }
@@ -1779,6 +1796,13 @@ class WirelessController(
         manualReopenTask?.let { handler.removeCallbacks(it) }
         manualReopenTask = null
     }
+
+    /** 0.3.23：补配对入口是否还在独占期内 */
+    private fun lePairingHolding(now: Long): Boolean = autoLePairing != null && lePairingHoldUntil > now
+
+    /** 0.3.23：补配对入口独占期还剩多久（毫秒），没有入口时为 0 */
+    private fun lePairingHoldLeft(now: Long): Long =
+        if (autoLePairing == null) 0L else (lePairingHoldUntil - now).coerceAtLeast(0L)
 
     // ---------------------------------------------------------------- 前台服务
 
@@ -1873,6 +1897,9 @@ class WirelessController(
 
         /** 距上次失败超过这么久就算另一回事，退避从头算。 */
         const val MANUAL_REOPEN_RESET_MS = 60_000L
+
+        /** 0.3.23：0x180F 补配对入口的独占时长，期间暂停无线自动重连的退避重开 */
+        const val LE_PAIRING_HOLD_MS = 60_000L
 
         /** 连接串发给手机后等这么久再抓网络现场：手机要先关联上热点、再拿地址，抓早了什么都没有。 */
         const val SNAPSHOT_DELAY_MS = 6_000L

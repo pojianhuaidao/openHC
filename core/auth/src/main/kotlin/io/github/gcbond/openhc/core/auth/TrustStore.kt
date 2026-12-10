@@ -177,6 +177,13 @@ interface TrustStore {
      * 默认实现不做事。
      */
     fun clearPairingVerified(serviceId: ServiceId, authId: ByteArray) {}
+
+    /**
+     * 0.3.23：信任库里当前配对记录条数。
+     *
+     * 0x8080 拒绝点与诊断导出用它说明“本机到底存了几条记录”。默认 0。
+     */
+    fun peerRecordCount(): Int = 0
 }
 
 /** 存储内容的快照，用于持久化（见 [TrustStoreCodec]）。 */
@@ -252,6 +259,10 @@ class InMemoryTrustStore(initial: TrustStoreSnapshot = TrustStoreSnapshot.EMPTY)
         reconnectPending.remove(authId.toHex())
     }
 
+
+    /** 0.3.23：信任库里的配对记录条数，供 0x8080 拒绝点与诊断自证 */
+    @Synchronized
+    override fun peerRecordCount(): Int = peers.size
     @Synchronized
     fun snapshot(): TrustStoreSnapshot = TrustStoreSnapshot(identities, peers)
 }

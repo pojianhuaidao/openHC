@@ -32,6 +32,7 @@ import java.io.Writer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import io.github.gcbond.openhc.platform.bluetooth.BlePayloadPeek
 
 /**
  * 「导出诊断日志」：开头一段摘要（版本、系统、车机型号、关键设置、缺的权限，不含地址和密钥），接着上次崩溃的记录和
@@ -147,6 +148,9 @@ internal object DiagnosticsExport {
             "屏幕" to "${metrics.widthPixels}x${metrics.heightPixels}，${metrics.densityDpi} dpi",
             "界面大小" to "${AppSettings(app).uiScalePercent}%",
             "连接参数" to identityFact(app),
+            // 0.3.23：车型标识 / 子型号 / BLE 广播载荷与两条通道的发现标识，用来自证通道一致
+            "车型与广播载荷" to identityChannelFact(app),
+            "发现标识" to discoveryIdFact(app),
             "这一份安装包" to BuildStamp.of(app),
             "系统读得到车机蓝牙地址" to yesNo(DeviceInfo.systemBluetoothAddress() != null),
             "只用数据线连接" to yesNo(wireless.wiredOnly),
@@ -246,6 +250,32 @@ internal object DiagnosticsExport {
         IdentityLoader.Result.Missing -> "缺（这份安装包里没有 assets/hicar-identity.json）"
         is IdentityLoader.Result.Invalid -> "不能用（${loaded.reason}）"
     }
+
+    /** 0.3.23：本机车型编号、子型号与当前 BLE 广播载荷十六进制，并对载荷做一次回读校验 */
+    private fun identityChannelFact(app: Context): String = when (val loaded = IdentityLoader.load(app)) {
+        is IdentityLoader.Result.Loaded -> {
+            val host = loaded.assets.host
+            "modelId=${host.modelId}（${hexBytes(host.modelIdBytes)}）；" +
+                "subModelId=${host.subModelId}（${hexBytes(host.subModelIdByte)}）；" +
+                "BLE 广播载荷=${BlePayloadPeek.payloadHex(host)}；${BlePayloadPeek.readBackModelIds(host)}"
+        }
+        IdentityLoader.Result.Missing -> "缺 assets/hicar-identity.json"
+        is IdentityLoader.Result.Invalid -> "不能用（${loaded.reason}）"
+    }
+
+    /** 0.3.23：BLE 与经典两条通道各自对外声明的发现标识 */
+    private fun discoveryIdFact(app: Context): String = when (val loaded = IdentityLoader.load(app)) {
+        is IdentityLoader.Result.Loaded -> {
+            val host = loaded.assets.host
+            "BLE 通道（广播载荷 tag 0x03/0x04）：${BlePayloadPeek.readBackModelIds(host)}；" +
+                "经典通道（carInfo tag 0x01/0x02）：${BlePayloadPeek.classicDiscoveryIds(host)}"
+        }
+        IdentityLoader.Result.Missing -> "缺 assets/hicar-identity.json"
+        is IdentityLoader.Result.Invalid -> "不能用（${loaded.reason}）"
+    }
+
+    private fun hexBytes(bytes: ByteArray): String =
+        bytes.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
 
     /** 车机热点配置从哪来的（不含名称与密码明文，只给名称指纹）。 */
     private fun hotspotFact(app: Context): String {

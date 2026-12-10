@@ -60,6 +60,12 @@ interface AccessoryAuthenticator {
      * 清了界面上那句「先在手机上删掉这台车机再重配」会闪一下就没，用户抓不住。
      */
     fun noteFullyConnected() {}
+
+    /**
+     * 0.3.23：最近一次配对写库 / 回读 / 真机确认的人话细节，例如“写库后回读成功，公钥一致”
+     * “数据通道已建立，真机确认时间写入成功”。只用于日志与诊断自证，不参与认证判定。
+     */
+    val pairingDetail: String? get() = null
 }
 
 /** 创建认证器所需的参数。身份是 ASCII 原文（不做十六进制解码），每个 1～64 字节。 */
@@ -159,12 +165,18 @@ sealed class AuthFailure {
         val peerId: String? = null,
         val recordWrittenAt: Long? = null,
         val reconnectPending: Boolean? = null,
+        /** 0.3.23：这条配对记录的真机确认时间；null 表示只写过库、没被真机确认过 */
+        val verifiedAt: Long? = null,
+        /** 0.3.23：拒绝发生时信任库里的配对记录条数 */
+        val recordCount: Int? = null,
     ) : AuthFailure() {
         override fun toString(): String {
-            val extra = ArrayList<String>(3)
+            val extra = ArrayList<String>(5)
             peerId?.let { extra += "peer=$it" }
             recordWrittenAt?.let { extra += "记录写入时间=$it" }
             reconnectPending?.let { extra += "待重配=$it" }
+            extra += if (verifiedAt == null) "真机确认时间=无" else "真机确认时间=$verifiedAt"
+            recordCount?.let { extra += "信任库记录数=$it" }
             return if (extra.isEmpty()) "Peer($errorCode)" else "Peer($errorCode, ${extra.joinToString(", ")})"
         }
     }

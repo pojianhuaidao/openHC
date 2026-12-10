@@ -143,6 +143,10 @@ class FileTrustStore private constructor(
     override fun pairingVerifiedAt(serviceId: ServiceId, authId: ByteArray): Long? =
         pairingMeta[authId.toHex()]?.verifiedAt
 
+    /** 0.3.23：0x8080 拒绝点与诊断导出要能说出“本机到底存了几条配对记录” */
+    @Synchronized
+    override fun peerRecordCount(): Int = memory.snapshot().peers.size
+
     @Synchronized
     override fun markPairingWritten(serviceId: ServiceId, authId: ByteArray, wallClockMillis: Long) {
         val hex = authId.toHex()

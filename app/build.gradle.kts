@@ -58,8 +58,8 @@ android {
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         // versionCode = 主版本 × 10000 + 次版本 × 100 + 补丁号。
-        versionCode = 322
-        versionName = "0.3.22"
+        versionCode = 323
+        versionName = "0.3.23"
     }
 
     sourceSets {
