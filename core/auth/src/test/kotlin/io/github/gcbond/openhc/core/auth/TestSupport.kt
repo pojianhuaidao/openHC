@@ -281,3 +281,20 @@ internal class TestPhone(
 /** 用 JSON 字符串字面量包一层，模拟手机把认证库消息放进外层 `oper_type=3`。 */
 internal fun phoneEnvelope(operType: Int, data: String, version: String = "P_0@00000000000000"): String =
     "{\"version\":${JsonPrimitive(version)},\"oper_type\":$operType,\"data\":${JsonPrimitive(data)}}"
+
+/** [InMemoryTrustStore.markAllPairsVerified] 用的假时间戳（早于测试运行的当前时间）。 */
+private const val VERIFIED_STAMP = 1_700_000_000_000L
+
+/**
+ * 0.3.23：可用配对记录要求「真机确认时间」非空，只有写库时间、没被真机确认过的记录不再免码回连。
+ *
+ * 内存测试替身的快照（[TrustStoreSnapshot]）不带配对时间戳，真机那边由 FileTrustStore 的
+ * pairing-meta.txt 单独落盘，所以「重启」类用例要用这个把「重启前已真机确认过」补回来。
+ */
+internal fun InMemoryTrustStore.markAllPairsVerified(): InMemoryTrustStore {
+    for (peer in snapshot().peers) {
+        markPairingWritten(peer.serviceId, peer.authId, VERIFIED_STAMP - 1)
+        markPairingVerified(peer.serviceId, peer.authId, VERIFIED_STAMP)
+    }
+    return this
+}

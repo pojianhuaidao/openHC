@@ -39,6 +39,8 @@ class RoundTripTest {
         val outcome = converse(car, phone, phone.startPake())
         // 配对记录等手机侧确认（回 ACK 或关掉认证子通道）才落库，这里模拟手机确认。
         car.confirmPairing()
+        // 0.3.23：真机确认只认「会话真的跑进数据通道」，配对后补上这一步，才算这条记录可用。
+        car.noteFullyConnected()
         return outcome
     }
 
@@ -61,8 +63,8 @@ class RoundTripTest {
         assertEquals(16, paired.carKey().size)
         assertContentEquals(paired.phone.sessionKey, paired.carKey())
 
-        // 重启：信任库落盘再读回
-        val restored = InMemoryTrustStore(TrustStoreCodec.decode(TrustStoreCodec.encode(store.snapshot())))
+        // 重启：信任库落盘再读回（配对时间戳真机存在 pairing-meta 里，快照不带，这里补回）
+        val restored = InMemoryTrustStore(TrustStoreCodec.decode(TrustStoreCodec.encode(store.snapshot()))).markAllPairsVerified()
         val reconnect = sts(restored, phoneStore)
         assertEquals(listOf(2, 0), reconnect.car.resultCodes())
         assertContentEquals(reconnect.phone.sessionKey, reconnect.carKey())
@@ -154,7 +156,8 @@ class RoundTripTest {
         val snapshot = store.snapshot()
         val peer = snapshot.peers.single()
         val forged = TrustedPeer(peer.serviceId, peer.authId, ByteArray(32) { 7 })
-        val tampered = InMemoryTrustStore(TrustStoreSnapshot(snapshot.identities, listOf(forged)))
+        // 这条记录本来是「已真机确认」的，只是库里的公钥被换掉：仍要走免码回连，再因验签失败被拒。
+        val tampered = InMemoryTrustStore(TrustStoreSnapshot(snapshot.identities, listOf(forged))).markAllPairsVerified()
         assertEquals(HcError.VERIFY_PROOF_FAILED, sts(tampered, phoneStore).localError())
     }
 

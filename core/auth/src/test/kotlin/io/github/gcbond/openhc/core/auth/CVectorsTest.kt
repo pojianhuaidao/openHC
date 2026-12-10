@@ -37,6 +37,8 @@ class CVectorsTest {
         replay(auth, Vectors.phoneMessages("pair"))
         // 配对记录等手机侧确认（回 ACK 或关掉认证子通道）才落库，这里手工确认一次。
         assertTrue(auth.confirmPairing())
+        // 0.3.23：真机确认只认「会话跑进数据通道」，补上这一步这条记录才算可用。
+        auth.noteFullyConnected()
         return store
     }
 
@@ -72,8 +74,8 @@ class CVectorsTest {
 
     @Test
     fun stsReconnectMatchesCByteForByteAfterRestart() {
-        // 模拟进程重启：信任库编码再解码
-        val restored = InMemoryTrustStore(TrustStoreCodec.decode(TrustStoreCodec.encode(pairedStore().snapshot())))
+        // 模拟进程重启：信任库编码再解码（配对时间戳真机在 pairing-meta 里，快照不带，这里补回）
+        val restored = InMemoryTrustStore(TrustStoreCodec.decode(TrustStoreCodec.encode(pairedStore().snapshot()))).markAllPairsVerified()
         val random = SequenceRandom(seed("sts"))
         val auth = KotlinAccessoryAuthenticator(carConfig(pin = null), restored, random)
         assertEquals(true, auth.peerTrusted)
@@ -108,7 +110,12 @@ class CVectorsTest {
         for (probe in Vectors.probes) {
             val name = Vectors.string(probe, "name")
             val pin = probe["carPin"].takeIf { it != null && it !is JsonNull }?.jsonPrimitive?.content
-            val store = InMemoryTrustStore(if (Vectors.string(probe, "store") == "paired") paired else TrustStoreSnapshot.EMPTY)
+            val store = if (Vectors.string(probe, "store") == "paired") {
+                // 这些探针假定「已配对可用」：补上真机确认时间（真机由 pairing-meta 落盘，快照不带）。
+                InMemoryTrustStore(paired).markAllPairsVerified()
+            } else {
+                InMemoryTrustStore(TrustStoreSnapshot.EMPTY)
+            }
             val auth = KotlinAccessoryAuthenticator(carConfig(pin), store, SequenceRandom(Vectors.string(probe, "carSeed")))
             val inputs = Vectors.strings(probe["inputs"])
             val errors = probe["errors"]!!.jsonArray.map { it.jsonObject }
@@ -144,7 +151,12 @@ class CVectorsTest {
             val outputs = Vectors.strings(probe["outputs"])
             val inform = outputs.lastOrNull()?.takeIf { it.startsWith("{\"message\":32896") } ?: continue
             val pin = probe["carPin"].takeIf { it != null && it !is JsonNull }?.jsonPrimitive?.content
-            val store = InMemoryTrustStore(if (Vectors.string(probe, "store") == "paired") paired else TrustStoreSnapshot.EMPTY)
+            val store = if (Vectors.string(probe, "store") == "paired") {
+                // 这些探针假定「已配对可用」：补上真机确认时间（真机由 pairing-meta 落盘，快照不带）。
+                InMemoryTrustStore(paired).markAllPairsVerified()
+            } else {
+                InMemoryTrustStore(TrustStoreSnapshot.EMPTY)
+            }
             val auth = KotlinAccessoryAuthenticator(carConfig(pin), store, SequenceRandom(Vectors.string(probe, "carSeed")))
             val actions = Vectors.strings(probe["inputs"]).flatMap { auth.onMessage(it) }
             val failure = assertIs<AuthFailure.Local>(assertIs<AccessoryAction.Failed>(actions.last()).failure)
