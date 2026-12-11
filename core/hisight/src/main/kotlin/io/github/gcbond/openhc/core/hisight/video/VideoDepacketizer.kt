@@ -99,9 +99,14 @@ internal class VideoDepacketizer(sessionKey: ByteArray, private val sink: Access
     fun finish() {
         if (failed) throw MalformedMessageException("视频流已经失败")
         if (state != STATE_LENGTH) throw MalformedMessageException("视频连接结束时仍有未收完的 RTP 包")
-        // 0.3.27：重同步没对齐就断流时，尾巴上那 1..3 个字节本来就是垃圾，不必苛求收尾。
-        if (headFill != 0 && !resyncing) throw MalformedMessageException("视频连接结束时仍有未收完的 RTP 包")
-        if (pesLength != 0 && !resyncing) throw MalformedMessageException("视频连接结束时 PES 缺少结尾 marker")
+        // 0.3.27：重同步没对齐就断流时，尾巴上那 1..3 个字节本来就是垃圾，不必苛求收尾；
+        // 但整段一个包都没对上（例如从头就是错位的坏流）不能静默放过。
+        if (resyncing) {
+            if (packetsReceived == 0L) throw MalformedMessageException("视频 RTP 从头到尾没有一个包长对得上")
+        } else {
+            if (headFill != 0) throw MalformedMessageException("视频连接结束时仍有未收完的 RTP 包")
+            if (pesLength != 0) throw MalformedMessageException("视频连接结束时 PES 缺少结尾 marker")
+        }
     }
 
     private fun consume(data: ByteArray, from: Int, to: Int) {

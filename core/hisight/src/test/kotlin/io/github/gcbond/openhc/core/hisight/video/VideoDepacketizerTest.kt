@@ -39,6 +39,8 @@ class VideoDepacketizerTest {
      * 出错时两边都必须失败；本实现是流式解析，可能比参考实现（整包到齐才检查）更早一个分片发现错误，但不会更晚。
      * 参考实现把序号跳变判为失败，本实现不判（手机发送端拥塞时会整批丢帧，2026-11-22 实车），
      * 那几组（[GAP_CASES]）不对照，改由下面的断档用例覆盖。
+     * 包长本身不合法的那三组（[RESYNC_CASES]）从 0.3.27 起不再立即失败，改为滑动重对齐，
+     * 由 [packetLengthOutliersResyncThenFailOnlyWhenNothingDecodes] 覆盖。
      */
     @Test
     fun casesMatchPrototype() {
@@ -48,6 +50,7 @@ class VideoDepacketizerTest {
         for (element in cases) {
             val case = element.jsonObject
             if (case.str("name") in GAP_CASES) continue
+            if (case.str("name") in RESYNC_CASES) continue
             val stream = case.getValue("stream").hex()
             val expectedFrames = case.arr("frames").map { it.jsonObject }
             val finishError = (case["finishError"] as? JsonPrimitive)?.booleanOrNull
@@ -285,6 +288,23 @@ class VideoDepacketizerTest {
     }
 
     @Test
+    fun packetLengthOutliersResyncThenFailOnlyWhenNothingDecodes() {
+        // 参考实现把 length-zero / length-too-big / short-rtp 直接判协议错误；0.3.27 起先滑动重对齐，
+        // 一个包都没解出来才在收尾判失败——不能整段坏流静默放过。
+        val outliers = listOf(
+            byteArrayOf(0, 0, 0, 0),
+            byteArrayOf(0x00, 0xA0.toByte(), 0x00, 0x01),
+            byteArrayOf(0, 0, 0, 11) + ByteArray(11),
+        )
+        for (stream in outliers) {
+            val video = VideoDepacketizer(key) {}
+            video.feed(stream, 0, stream.size)
+            assertEquals(0L, video.packetsReceived)
+            assertFailsWith<MalformedMessageException> { video.finish() }
+        }
+    }
+
+    @Test
     fun otherErrorsAreStillFatal() {
         // 序号接着、同一帧里时间戳却变了：不是断档，照旧判失败。
         val a = frame(5, 100, 3000)
@@ -297,5 +317,8 @@ class VideoDepacketizerTest {
     private companion object {
         /** 参考实现判为失败、本实现当断档处理的样例。 */
         val GAP_CASES = setOf("loss", "duplicate", "wrap-65536", "loss-between-frames")
+
+        /** 参考实现判为失败、本实现按字节滑动重对齐的样例（包长 0 / 超上限 / 小于固定头）。 */
+        val RESYNC_CASES = setOf("length-zero", "length-too-big", "short-rtp")
     }
 }
