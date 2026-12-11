@@ -211,23 +211,26 @@ class LocalAuthIdTest {
     }
 
     @Test
-    fun rekeyingToAnotherDeviceKeepsTheSameKey() {
-        // 同一把钥匙配到不同 deviceId（换车型号、换蓝牙地址）：authId 随前缀变，公钥不变，手机端只需重配一次
+    fun prefixChangeKeepsBothKeyAndAuthId() {
+        // 0.3.27：deviceId 前缀会随蓝牙地址取址路径漂移（btmac 文件被 SELinux 拒、改走系统属性），
+        // 但公钥没变就不该改号——一改号手机就按旧 authId 取旧公钥来验，必然 0x8080 / Peer(17)，只能重配。
         val store = InMemoryTrustStore()
         pair(store, TestPhone.Store())
         val before = store.snapshot().identities.single()
         assertEquals(LocalAuthId.derive(prefix, before.publicKey), String(before.authId, Charsets.US_ASCII))
 
         val otherPrefix = Synthetic.PHONE_ID.take(LocalAuthId.DEVICE_PREFIX_LENGTH)
-        val rekeyed = store.ensureLocalIdentity(serviceId, Synthetic.PHONE_ID, otherPrefix) { error("换号不该重新取种子") }
-        assertTrue(rekeyed.rekeyed)
-        assertFalse(rekeyed.created)
-        assertContentEquals(before.publicKey, rekeyed.identity.publicKey)
+        val ensured = store.ensureLocalIdentity(serviceId, Synthetic.PHONE_ID, otherPrefix) {
+            error("前缀漂移不该重新取种子")
+        }
+        assertFalse(ensured.created)
+        assertFalse(ensured.rekeyed, "公钥没变就不该按新前缀重写 authId")
+        assertContentEquals(before.publicKey, ensured.identity.publicKey)
         assertEquals(
-            LocalAuthId.derive(otherPrefix, before.publicKey),
-            String(rekeyed.identity.authId, Charsets.US_ASCII),
+            String(before.authId, Charsets.US_ASCII),
+            String(ensured.identity.authId, Charsets.US_ASCII),
         )
-        // 库里只剩换号后的这一条，旧 authId 不残留
+        // 库里还是这一条，没有多出一条按新前缀派生的身份
         assertEquals(1, store.snapshot().identities.size)
     }
 
