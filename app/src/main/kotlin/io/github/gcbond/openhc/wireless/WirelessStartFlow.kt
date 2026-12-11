@@ -33,12 +33,16 @@ internal class WirelessStartFlow(
         onPermissionResult()
     }
 
-    /** 「开始无线连接」。 */
-    fun start() {
+    /** 这次开始是不是用户亲手点的：界面一启动自动扫码那条路传 false，见 [WirelessController.start]。 */
+    private var byUser = true
+
+    /** 「开始无线连接」。[byUser] 为 false 的是自动扫码，不能撤销用户的「退出应用」。 */
+    fun start(byUser: Boolean = true) {
+        this.byUser = byUser
         val sdk = Build.VERSION.SDK_INT
         // 只用数据线连接开着、或系统太老开不了本地热点：不用申请任何权限，交给调度直接说明原因。
         if (wirelessPrefs.wiredOnly || !WirelessNetworkPlan.hotspotSupported(sdk)) {
-            controller().start()
+            controller().start(byUser)
             return
         }
         val missing = WirelessPermissions.missing(sdk, ::granted)
@@ -48,7 +52,7 @@ internal class WirelessStartFlow(
         // 广播权限被拒过也照样再问（系统拒绝两次后自己就不再弹框）：没有它就不能自动回连。
         val askAdvertise = wirelessPrefs.autoReconnect && WirelessPermissions.advertise(sdk).any { !granted(it) }
         if (missing.isEmpty() && !askNotifications && !askAdvertise) {
-            controller().start()
+            controller().start(byUser)
             return
         }
         if (askNotifications) settings.notificationPermissionAsked = true
@@ -71,7 +75,7 @@ internal class WirelessStartFlow(
             activity.shouldShowRequestPermissionRationale(it)
         }
         if (denied == null) {
-            controller().start()
+            controller().start(byUser)
         } else {
             Log.i(TAG, "权限没有给全：$denied")
             controller().reportBlocked(denied)

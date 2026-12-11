@@ -22,6 +22,10 @@ jobs:
       # 配置：Settings → Secrets and variables → Actions → New repository secret，
       # 名称 HICAR_IDENTITY_JSON，值为 hicar-identity.json 的完整内容（格式见 docs/identity.example.json）。
       HICAR_IDENTITY_JSON: ${{ secrets.HICAR_IDENTITY_JSON }}
+      # 可选：车机在手机端显示的名字（HiCar 服务声明与设备信息里的 deviceName / btName，手机按它记这台车）。
+      # 不配就用 HICAR_IDENTITY_JSON 里 host.deviceName 原值。想让它跟原厂一样显示「Huawei Hicar」，配这个 secret 即可，
+      # 不用改整份连接参数。
+      HICAR_DEVICE_NAME: ${{ secrets.HICAR_DEVICE_NAME }}
     steps:
       - uses: actions/checkout@v4
       - name: 拒绝提交凭据（见 SECURITY.md）
@@ -106,6 +110,7 @@ jobs:
           chmod 600 "$dir/hicar-identity.json"
           python3 - "$dir/hicar-identity.json" <<'PY'
           import json
+          import os
           import sys
 
           path = sys.argv[1]
@@ -117,6 +122,15 @@ jobs:
           missing = [k for k in ("format", "host", "nearbyKeys", "authService") if k not in data]
           if missing:
               sys.exit("hicar-identity.json 缺少字段：" + "、".join(missing))
+          # 车机名想跟原厂一致时用 secret HICAR_DEVICE_NAME 覆盖，省得改整份连接参数。
+          wanted = os.environ.get("HICAR_DEVICE_NAME", "").strip()
+          if wanted:
+              data["host"]["deviceName"] = wanted
+              with open(path, "w", encoding="utf-8") as f:
+                  json.dump(data, f, ensure_ascii=False)
+              print("车机显示名按 HICAR_DEVICE_NAME 覆盖为：" + wanted)
+          else:
+              print("车机显示名用连接参数里的 host.deviceName，原值：" + str(data["host"].get("deviceName")))
           print("连接参数字段完整（format/host/nearbyKeys/authService）")
           PY
           # app/build.gradle.kts 会校验这个目录里只能有 hicar-identity.json

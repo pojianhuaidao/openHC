@@ -145,6 +145,8 @@ internal object DiagnosticsExport {
             "车机型号" to Build.MODEL,
             // 0.3.22：手机在蓝牙列表里看到的名字就是它，补配对广播（0x180F，带设备名）带的也是它。
             "车机蓝牙名称" to adapterNameFact(app),
+            // 0.3.28：手机端记这台车用的名字（HiCar 服务声明与服务状态里的 deviceName），与上面蓝牙名是两回事。
+            "手机端显示的车机名" to deviceNameFact(app),
             "BLUETOOTH_CONNECT 权限" to permissionFact(app, Manifest.permission.BLUETOOTH_CONNECT),
             "BLUETOOTH_ADVERTISE 权限" to permissionFact(app, Manifest.permission.BLUETOOTH_ADVERTISE),
             "固件" to Build.DISPLAY,
@@ -198,6 +200,20 @@ internal object DiagnosticsExport {
         } catch (e: SecurityException) {
             "读不到（SecurityException）"
         }
+    }
+
+    /**
+     * 0.3.28：手机端记这台车用的名字——`host.deviceName`，也就是 HiCar 服务声明、设备信息里给手机的名字。
+     * 蓝牙适配器名（上面那行）是系统给的，身份里的名字是这份连接参数给的，两者本来就不同，
+     * 以前日志里完全看不到这一项，手机显示「Car」还是「Huawei Hicar」都只能靠猜。
+     */
+    private fun deviceNameFact(app: Context): String = when (val loaded = IdentityLoader.load(app)) {
+        is IdentityLoader.Result.Loaded -> {
+            val name = loaded.assets.host.deviceName
+            if (name.isBlank()) "空（手机端会自己编一个）" else name
+        }
+        IdentityLoader.Result.Missing -> "缺（这份安装包里没有 assets/hicar-identity.json）"
+        is IdentityLoader.Result.Invalid -> "不能用（${loaded.reason}）"
     }
 
     /** 安卓 12 起蓝牙扫描/广播要单独授权；`BLUETOOTH_SCAN` 在 12 以下同样用不到，这里按版本直接写「不需要」。 */

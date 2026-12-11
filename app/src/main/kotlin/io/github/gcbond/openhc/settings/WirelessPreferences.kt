@@ -173,6 +173,17 @@ class WirelessPreferences(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_USER_EXITED, value) }
 
     /**
+     * 这台车机的「外部供电」信号靠不靠得住：见过一次 `BatteryManager.isCharging == true` 就记成 true。
+     *
+     * 宏普达这类整车供电、没有电池的车机常年报 false（12-09 07:00 那份日志就是开机瞬间被打成休眠），
+     * 所以断电不能无条件当「熄火」；但另一些机器（12-11 21:19 那份日志里 21:14 报「有」、21:19 报「断了」）
+     * 这个信号是真能翻转的，那时断电就该停播。只有先见过「有电」才信「断电」，两边都不误伤。
+     */
+    var powerSignalUsable: Boolean
+        get() = prefs.getBoolean(KEY_POWER_SIGNAL_USABLE, false)
+        set(value) = prefs.edit { putBoolean(KEY_POWER_SIGNAL_USABLE, value) }
+
+    /**
      * 屏幕黑着、又没有手机连着，超过这么多分钟就自动停广播与重试（0 = 不停）。默认 [DEFAULT_SLEEP_STOP_MINUTES]：
      * 保守值，够车主下车锁车用，又不会在服务区临时熄火时把自动回连关掉。
      */
@@ -223,6 +234,9 @@ class WirelessPreferences(context: Context) {
 
         /** 用户点过退出应用（后台入口一律不再邀请手机）。 */
         private const val KEY_USER_EXITED = "user_exited"
+
+        /** 这台车机的「外部供电」信号见过「有电」：之后断电才当熄火（见 [powerSignalUsable]）。 */
+        private const val KEY_POWER_SIGNAL_USABLE = "power_signal_usable"
 
         /** 屏幕黑着又没手机连着，多少分钟后自动停广播与重试。 */
         private const val KEY_SLEEP_STOP_MINUTES = "sleep_stop_minutes"

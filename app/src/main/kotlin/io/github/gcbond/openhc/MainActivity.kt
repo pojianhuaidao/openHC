@@ -60,6 +60,7 @@ import io.github.gcbond.openhc.ui.WirelessActions
 import io.github.gcbond.openhc.ui.pendingSettingsSnapshot
 import io.github.gcbond.openhc.ui.systemNightMode
 import io.github.gcbond.openhc.wifi.AdbSwitchResult
+import io.github.gcbond.openhc.wireless.SleepSignals
 import io.github.gcbond.openhc.wireless.WirelessController
 import io.github.gcbond.openhc.wireless.WirelessPhase
 import io.github.gcbond.openhc.wireless.WirelessStartFlow
@@ -220,14 +221,21 @@ class MainActivity : ComponentActivity() {
      */
     private fun startDefaultScan() {
         if (defaultScanStarted) return
+        // 车机这会儿不在用（熄火断电 / 灭屏）就别开广播：进程被系统拉起来、车主已经走了，广播会一直向手机发邀请。
+        // 不置位 defaultScanStarted，等下次亮屏/回到前台再看一眼，正常上车照旧自动扫码。
+        val carState = SleepSignals.current(this, wirelessPrefs.powerSignalUsable)
+        if (carState.asleep) {
+            Log.i(TAG, "启动：${carState.detail}，车机不在用，不自动扫码（要连请点「开始连接」）")
+            return
+        }
         defaultScanStarted = true
         if (controller.state.value.phase != Phase.IDLE || wireless.state.value.phase != WirelessPhase.IDLE) return
         if (!wirelessPrefs.wiredOff && controller.phonePlugged()) {
             Log.i(TAG, "启动：手机插着，走有线通道，不自动扫码")
             return
         }
-        Log.i(TAG, "启动：自动开始无线扫码")
-        wirelessStart.start()
+        Log.i(TAG, "启动：自动开始无线扫码（用户亲手点的动作才能撤销「退出应用」，这条不算）")
+        wirelessStart.start(byUser = false)
     }
 
     /** 「插线时不再弹窗」强制定为开（连接方式设置项已移除，内部功能写死）。已经开着就不重复写组件状态。 */

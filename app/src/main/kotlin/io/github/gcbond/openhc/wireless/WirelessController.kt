@@ -278,7 +278,10 @@ class WirelessController(
         if (exitedByUser) Log.i(TAG, "上次是点「退出应用」走的：这次启动不主动邀请手机，点「开始连接」才连")
 
         // 屏幕亮灭、外部供电断开：熄火锁车后停播兜底（见 [onSleepSignals]）。
-        sleepState = SleepSignals.current(app)
+        // 供电信号得先见过「有电」才敢当熄火判据：整车供电的车机常年报 false，无条件信会把开机打成锁车。
+        val powerTrusted = wirelessPrefs.powerSignalUsable || SleepSignals.current(app).powered == true
+        if (powerTrusted && !wirelessPrefs.powerSignalUsable) wirelessPrefs.powerSignalUsable = true
+        sleepState = SleepSignals.current(app, powerTrusted)
         Log.i(
             TAG,
             "启动时屏幕${if (sleepState.screenOn) "亮" else "黑"}，外部供电" +
@@ -286,11 +289,15 @@ class WirelessController(
                     true -> "有"
                     false -> "断了"
                     null -> "读不到"
-                },
+                } + if (powerTrusted) "（供电信号可信：断电即按熄火停播）" else "（供电信号还不可信，只认灭屏）",
         )
-        val signals = SleepSignals(app, ::onSleepSignals)
+        val signals = SleepSignals(app, ::onSleepSignals, powerTrusted)
         sleepSignals = signals
         signals.start()
+        // 进程被拉起来时车机已经不在用（熄火断电 / 灭屏）：直接按休眠走，不要一启动就向手机发邀请。
+        if (sleepState.asleep) {
+            handler.post { enterSleep("启动时车机不在用（${sleepState.detail}）") }
+        }
     }
 
     /** 发触摸用，主线程读。 */
@@ -305,13 +312,29 @@ class WirelessController(
     /**
      * 「开始无线连接」：亮二维码等扫码；最近连成功的那台手机蓝牙正连着车机时，同时由车机去拨它，谁先连上走谁
      * （手机自己回连在断开后一段时间内不会来，车机拨号不受这个限制）。运行时权限由界面先申请好（见 [WirelessStartFlow]）。
+     *
+     * [byUser]：只有用户亲手点的动作（首页「开始连接」、设置里「新增」、调试入口）才传 true。
+     * 界面一启动就自动扫码那条路径传 false——它不能撤销用户的「退出应用」：车主点过退出下车，
+     * 车机把进程再拉起来时，自动扫码若把禁令撤了，广播就又发出去，锁车后手机照样收到「要连 HiCar」。
      */
-    fun start() = post {
+    fun start(byUser: Boolean = true) = post {
         if (attempt != null) return@post
-        // 用户自己点了开始：之前点过「退出应用」的禁令当场作废（这个问题只用用户明确的动作来解）。
-        clearUserExited("用户点了「开始连接」")
-        // 休眠状态同理：用户亲手点了，就当车机在用（屏幕多半已亮，屏幕信号自己会再纠正）。
-        clearSleeping("用户点了「开始连接」")
+        if (!byUser && (exitedByUser || wirelessPrefs.userExited)) {
+            Log.i(TAG, "自动开始：上次点过「退出应用」，不邀请手机（要连请点「开始连接」）")
+            refreshIdleStatus("已退出应用，不自动邀请手机")
+            return@post
+        }
+        if (!byUser && sleeping != null) {
+            Log.i(TAG, "自动开始：车机还在休眠（${sleeping}），不邀请手机")
+            refreshIdleStatus("车机休眠，不自动邀请手机")
+            return@post
+        }
+        if (byUser) {
+            // 用户自己点了开始：之前点过「退出应用」的禁令当场作废（这个问题只用用户明确的动作来解）。
+            clearUserExited("用户点了「开始连接」")
+            // 休眠状态同理：用户亲手点了，就当车机在用（屏幕多半已亮，屏幕信号自己会再纠正）。
+            clearSleeping("用户点了「开始连接」")
+        }
         // 退出时注销过监听：用户又动手了，重新挂上（不然灭屏再没人管）。
         ensureSleepSignals()
         cancelAutoRetry()
@@ -344,8 +367,8 @@ class WirelessController(
     /** 退出时注销过休眠监听：用户又动手了就把监听挂回来。 */
     private fun ensureSleepSignals() {
         if (sleepSignals != null) return
-        sleepState = SleepSignals.current(app)
-        val signals = SleepSignals(app, ::onSleepSignals)
+        sleepState = SleepSignals.current(app, wirelessPrefs.powerSignalUsable)
+        val signals = SleepSignals(app, ::onSleepSignals, wirelessPrefs.powerSignalUsable)
         sleepSignals = signals
         signals.start()
     }
@@ -688,8 +711,17 @@ class WirelessController(
     private fun onSleepSignals(state: SleepState) = post {
         val previous = sleepState
         sleepState = state
+        // 见过「有电」就把「供电信号可信」记到盘上：之后断电才当熄火（见 [SleepState.asleep]）。
+        if (state.powered == true && !wirelessPrefs.powerSignalUsable) {
+            wirelessPrefs.powerSignalUsable = true
+            Log.i(TAG, "读到车机外部供电「有电」：此后「断电」按熄火处理，立刻停播、不再邀请手机")
+        }
         if (previous != state) {
-            Log.i(TAG, "车机状态：屏幕${if (state.screenOn) "亮" else "灭"}、外部供电${if (state.powered == false) "断了" else "正常"}")
+            Log.i(
+                TAG,
+                "车机状态：屏幕${if (state.screenOn) "亮" else "灭"}、外部供电${if (state.powered == false) "断了" else "正常"}" +
+                    if (state.powerTrusted) "（断电按熄火处理）" else "（供电信号还不可信，只认灭屏）",
+            )
         }
         if (state.asleep) {
             enterSleep(if (state.screenOn) "外部供电断了（熄火/锁车）" else "屏幕灭了")
