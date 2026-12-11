@@ -257,7 +257,15 @@ class HiCarAuthSession(
             return listOfNotNull(repeat, HiCarAuthAction.Note("手机握手：$flags"), HiCarAuthAction.Failed(AuthFailure.UnsupportedConnection))
         }
         val pin = if (hasPin) config.pin ?: (generatedPin ?: PinCodes.random(random).also { generatedPin = it }) else null
-        val auth = authenticators.create(AccessoryAuthConfig(config.service, config.selfAuthId, deviceId, pin))
+        val auth = authenticators.create(
+            AccessoryAuthConfig(
+                service = config.service,
+                selfAuthId = config.selfAuthId,
+                peerAuthId = deviceId,
+                pin = pin,
+                authIdPrefix = config.authIdPrefix,
+            ),
+        )
         val note = HiCarAuthAction.Note(
             "手机握手：$flags；本机有这台手机的可用配对记录=${auth.peerTrusted}" +
                 (if (auth.peerReconnectPending) "；这台手机在待重配" else "") +
@@ -428,10 +436,21 @@ class HiCarAuthConfig(
      * 应答里 `usb_connection` 为 false、不带 `pin_code`，手机的握手也必须声明 `usb_connection=false`。
      */
     val usbConnection: Boolean = true,
+    /**
+     * 0.3.26：authId 的设备派生前缀（56 位十六进制，取 `DeviceId.hex(车型, 蓝牙地址)` 前 56 位）。
+     *
+     * 非 null 时车机**实际使用的**认证身份不再是 [selfAuthId]，而是「前缀 + 已落盘长期身份公钥指纹」（共 64 位），
+     * 由 [TrustStore.ensureLocalIdentity] 在认证器初始化时确定并先落盘；[selfAuthId] 此时只作为
+     * `DeviceId` 的兜底来源与日志参照。null 表示沿用 0.3.25 老规则（本机身份就是 [selfAuthId]）。
+     */
+    val authIdPrefix: String? = null,
 ) {
     init {
         AccessoryAuthConfig.requireAuthId(selfAuthId, "selfAuthId")
         require(envelopeVersion.isNotEmpty()) { "envelopeVersion 不能为空" }
+        if (authIdPrefix != null) require(LocalAuthId.isValidPrefix(authIdPrefix)) {
+            "authIdPrefix 必须是 ${LocalAuthId.DEVICE_PREFIX_LENGTH} 位十六进制，实际「$authIdPrefix」"
+        }
         if (pin != null) require(PinCodes.isValid(pin)) { "连接码必须是 6 位 ASCII 数字" }
         require(usbConnection || pin != null) { "无线认证必须给出当前连接码（二维码和屏幕上显示的那一个）" }
     }

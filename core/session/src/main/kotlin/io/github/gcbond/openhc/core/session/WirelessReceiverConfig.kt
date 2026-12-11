@@ -1,6 +1,7 @@
 package io.github.gcbond.openhc.core.session
 
 import io.github.gcbond.openhc.core.auth.HiCarAuthConfig
+import io.github.gcbond.openhc.core.auth.LocalAuthId
 import io.github.gcbond.openhc.core.auth.PinCodes
 import io.github.gcbond.openhc.core.auth.TrustStore
 import io.github.gcbond.openhc.core.common.identity.BluetoothAddress
@@ -58,6 +59,12 @@ class WirelessReceiverConfig(
     /** 本机 deviceId（64 位大写十六进制），与有线同一算法。 */
     val deviceId: String
 
+    /**
+     * 0.3.26：认证身份的设备派生前缀 = [deviceId] 前 56 位，后 8 位由已落盘长期身份公钥指纹补上。
+     * 理由同 [ReceiverConfig.authIdPrefix]：认证身份必须随公钥变化，否则手机按旧 authId 拿着旧公钥验签失败（Peer(17)）。
+     */
+    val authIdPrefix: String get() = deviceId.take(LocalAuthId.DEVICE_PREFIX_LENGTH)
+
     init {
         require(BluetoothAddress.format(BluetoothAddress.parse(bluetoothAddress)) != BluetoothAddress.UNAVAILABLE) {
             "无线连接必须用车机真实的蓝牙地址"
@@ -97,8 +104,14 @@ class WirelessReceiverConfig(
         mic = mic,
     )
 
-    internal fun authConfig(pinCode: String): HiCarAuthConfig =
-        HiCarAuthConfig(identity.authService, deviceId, authEnvelopeVersion, pinCode, usbConnection = false)
+    internal fun authConfig(pinCode: String): HiCarAuthConfig = HiCarAuthConfig(
+        service = identity.authService,
+        selfAuthId = deviceId,
+        envelopeVersion = authEnvelopeVersion,
+        pin = pinCode,
+        usbConnection = false,
+        authIdPrefix = authIdPrefix,
+    )
 
     /** 认证握手应答里回给手机的车机信息：连接能力（只无线 1，无线和 USB 都支持 3）、完整车型编号、品牌。 */
     internal fun authDeviceInfo(): Map<String, String> = linkedMapOf(

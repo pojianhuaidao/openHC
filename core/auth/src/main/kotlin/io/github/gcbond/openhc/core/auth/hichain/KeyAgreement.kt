@@ -270,6 +270,12 @@ internal class StsServer(
     private var cachedStartResponse: String? = null
     private var cachedEndResponse: String? = null
 
+    /**
+     * 0.3.26：手机在开始请求里声明的输出密钥字节数（见 [StsStartRequest.keyLength]）。
+     * 没有声明时沿用构造时给的 [keyLength]（老行为）。
+     */
+    private var requestedKeyLength: Int? = null
+
     fun startResponse(request: StsStartRequest): String {
         // 对端重发开始请求：原样回上一次的应答，不重新计算。
         cachedStartResponse?.let { return it }
@@ -280,6 +286,7 @@ internal class StsServer(
         }
         peerChallenge = request.challenge
         peerEphemeralPublic = request.epk
+        requestedKeyLength = request.keyLength
         if (base.state == ProtocolState.INIT) {
             selfEphemeralPrivate = random.draw(X25519Keys.KEY_LENGTH)
             selfEphemeralPublic = X25519Keys.publicKey(selfEphemeralPrivate)
@@ -324,7 +331,7 @@ internal class StsServer(
             )
         }
         val authReturn = encryptPayload(sessionKey, byteArrayOf(0), peerChallenge, random)
-        serviceKey = Hkdf.sha256(sessionKey, salt, KeyAgreementConst.RETURN_KEY_INFO, keyLength)
+        serviceKey = Hkdf.sha256(sessionKey, salt, KeyAgreementConst.RETURN_KEY_INFO, requestedKeyLength ?: keyLength)
         val text = HiChainBuild.authAckResponse(authReturn)
         base.setState(ProtocolState.FINISH)
         cachedEndResponse = text

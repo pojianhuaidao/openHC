@@ -56,6 +56,10 @@ internal object HiChainLimits {
     const val AUTH_ID = 64
     const val EXCHANGE_CIPHER = 350
     const val EXCHANGE_PUBLIC_KEY = 64
+
+    /** 0.3.26：`keyLength`（输出密钥字节数）可接受区间，超出按缺失处理、沿用默认长度。 */
+    const val KEY_LENGTH_MIN = 16
+    const val KEY_LENGTH_MAX = 64
 }
 
 /** 协议版本「主.次.修订」，各段按无符号 32 位处理。 */
@@ -134,6 +138,13 @@ internal class StsStartRequest(
     val operationCode: Int,
     val challenge: ByteArray,
     val epk: ByteArray,
+    /**
+     * 0.3.26：手机在免码回连请求里声明的输出密钥字节数（`keyLength`），缺失时为 null。
+     *
+     * 原实现直接丢掉这个字段，结束应答里导出的长期密钥固定 16 字节；手机按自己声明的长度取密钥时，
+     * 长度不一致就会被当成认证失败（审计报告第 6 节）。取值区间外的值按缺失处理，沿用默认长度。
+     */
+    val keyLength: Int? = null,
 )
 
 internal class StsEndRequest(val authData: ByteArray)
@@ -187,9 +198,14 @@ internal object HiChainParse {
         val op = payload.requireOperationCode()
         val challenge = payload.requireHex("challenge", HiChainLimits.CHALLENGE)
         val epk = payload.requireHex("epk", HiChainLimits.STS_EPK)
-        // pkgName、peerAuthId、peerUserType、keyLength：车机一侧不用，缺失或格式不对也不拒收。
+        // pkgName、peerAuthId、peerUserType：车机一侧不用，缺失或格式不对也不拒收。
+        // keyLength 0.3.26 起按请求取值（见 StsStartRequest.keyLength），区间外仍按缺失处理。
+        // 实测手机（含官方 C 参考实现的向量）发的是字符串 `"keyLength":"16"`，不是 JSON 数字，
+        // 所以两种写法都要认，否则等于没读这个字段。
+        val keyLength = (payload.stringValue("keyLength")?.toIntOrNull() ?: payload.intValue("keyLength"))
+            ?.takeIf { it in HiChainLimits.KEY_LENGTH_MIN..HiChainLimits.KEY_LENGTH_MAX }
         val (current, minimum) = payload.requireVersion()
-        return StsStartRequest(current, minimum, op, challenge, epk)
+        return StsStartRequest(current, minimum, op, challenge, epk, keyLength)
     }
 
     fun authAckRequest(payload: JsonObject): StsEndRequest = StsEndRequest(payload.requireHex("authData", HiChainLimits.AUTH_DATA))

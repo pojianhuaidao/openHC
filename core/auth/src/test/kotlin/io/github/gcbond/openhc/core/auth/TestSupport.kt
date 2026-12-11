@@ -113,8 +113,8 @@ internal object Vectors {
     val envelope: JsonObject get() = root["envelope"]!!.jsonObject
 }
 
-internal fun carConfig(pin: String?, peer: String = Synthetic.PHONE_ID) =
-    AccessoryAuthConfig(Synthetic.SERVICE, Synthetic.CAR_ID, peer, pin)
+internal fun carConfig(pin: String?, peer: String = Synthetic.PHONE_ID, authIdPrefix: String? = null) =
+    AccessoryAuthConfig(Synthetic.SERVICE, Synthetic.CAR_ID, peer, pin, authIdPrefix)
 
 /** 把动作列表折算成原驱动的结果码序列：进度原样，成功 0，失败 1。 */
 internal fun List<AccessoryAction>.resultCodes(): List<Int> = mapNotNull {
@@ -140,6 +140,11 @@ internal class TestPhone(
     pin: String?,
     private val random: SecureRandom,
     val store: Store = Store(),
+    /**
+     * 0.3.26：0x0011 请求里的 `keyLength`，也就是手机期望的会话密钥字节数。
+     * 车机现在按请求取值（审计报告 §6），所以这里必须与 [onStsAckResponse] 的派生长度一致，否则两边密钥对不上。
+     */
+    private val keyLength: Int = 16,
 ) {
     /** 手机自己的长期身份种子和车机公钥。 */
     class Store {
@@ -190,7 +195,7 @@ internal class TestPhone(
         return "{\"authForm\":0,\"message\":17,\"payload\":{\"challenge\":\"${hex(selfChallenge)}\",\"epk\":\"${hex(stsPublic)}\"," +
             "\"operationCode\":2,\"version\":{\"currentVersion\":\"1.0.0\",\"minVersion\":\"1.0.0\"}," +
             "\"pkgName\":\"${service.packageName}\",\"serviceType\":\"${hex(service.serviceType.toByteArray())}\"," +
-            "\"peerAuthId\":\"${hex(selfId)}\",\"peerUserType\":\"1\",\"keyLength\":\"16\"}}"
+            "\"peerAuthId\":\"${hex(selfId)}\",\"peerUserType\":\"1\",\"keyLength\":\"$keyLength\"}}"
     }
 
     /** 处理车机发来的一条消息，返回要回发的消息（没有则为 null）。 */
@@ -272,7 +277,7 @@ internal class TestPhone(
     private fun onStsAckResponse(payload: JsonObject): String? {
         val ret = decryptPayload(stsSessionKey, payload.hexValue("authReturn", 256)!!, selfChallenge, 256)!!
         check(ret.contentEquals(byteArrayOf(0)))
-        sessionKey = Hkdf.sha256(stsSessionKey, salt, KeyAgreementConst.RETURN_KEY_INFO, 16)
+        sessionKey = Hkdf.sha256(stsSessionKey, salt, KeyAgreementConst.RETURN_KEY_INFO, keyLength)
         succeeded = true
         return null
     }

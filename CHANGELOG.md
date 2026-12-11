@@ -1,4 +1,13 @@
-## 未发布（0.3.25）
+## 未发布（0.3.26）
+
+- 修复（免码回连被 `0x8080` / `errorCode=17` 拒的根因：本机 authId 与长期身份公钥不是一套）：审计确认 `0x8011` 报文字段、车机角色签名、`0x0023 ADD_AUTHINFO` 均无缺陷，问题在于 authId 只由「车型号 + 蓝牙 MAC」派生、跨重装清数据都不变，而长期身份密钥（LTPK）随信任库存亡、清数据后会重生——同一个 authId 先后对应两把公钥，手机按 authId 取回旧公钥验签必然失败。现在 authId 与身份公钥绑定：前 56 位仍是设备派生值（车型号 + 蓝牙 MAC，保证同机稳定），后 8 位取本机长期身份公钥 `SHA-256` 前 4 字节大写十六进制，总长仍是 64；公钥一变 authId 随之变，手机不会再用旧公钥来验新密钥。
+- 调整（身份只有一个入口，避免「先算 authId 再生成密钥」的错位复发）：新增 `TrustStore.ensureLocalIdentity()` 作为本机身份唯一创建入口，规则是「库里已有按新规则派生且对得上公钥的身份 → 复用；只有一条老身份 → 沿用它原来的密钥种子、只换 authId 后落盘（换号不换钥，手机需重配一次）；什么都没有 → 生成新种子并**先落盘再返回**」。两处 `ReceiverConfig` / `WirelessReceiverConfig` 都改成把 56 位前缀交下去，认证器内部所有报文（`0x8011` 的 `peerAuthId`、PAKE/STS 的 `peerId`、免码门禁的查记录键）统一用落盘身份的 authId，不再用配置里那串原始 deviceId。
+- 修复（STS 忽略手机声明的 `keyLength`）：`0x0011` 请求里的 `keyLength` 以前被直接丢掉，服务端恒定按 16 字节派生会话密钥，手机若声明 32/64 就会两边对不上。现在按请求取值（限定 16～64，区间外按缺失处理回退默认），`StsStartRequest` 带出该字段，`StsServer` 在 `endResponse` 按它派生 `serviceKey`；PAKE 与 STS 的会话密钥长度仍按协议固定 16，只有 HKDF 输出长度跟随请求。
+- 调整（诊断能自证的都写出来）：诊断导出新增「认证身份（免码回连排查）」，列出库里每一条本机 authId、对应公钥指纹（`SHA-256` 前 4 字节 hex）、是否符合新规则，不输出私钥/公钥原文；`Peer` 失败文案追加「本机authId」「身份公钥指纹」「本次新生身份」，`0x8080` / `errorCode=17` 时能直接区分「手机还留着旧公钥」（本次是新生/换号身份，只能重配）和「报文算错」。
+- 测试：新增 `LocalAuthIdTest`，钉住 authId 派生规则（56+8=64、指纹取 `SHA-256` 前 4 字节）、新身份先落盘再使用、老身份换号不换钥、无前缀时保持 0.3.25 行为、配对后重启免码回连时 `0x8011` 里的 `peerAuthId` 就是落盘身份派生的 authId、换设备前缀换号不换钥、STS 按请求 `keyLength`（16/32/64）双方会话密钥一致、区间外回退默认 16、以及 `errorCode=17` 诊断字段（本次新生 / 非新生两种）。`TestSupport` 的 `TestPhone` 支持指定 `keyLength`，`carConfig` 支持传 `authIdPrefix`。
+- 版本号升到 0.3.26（326）。
+
+## 已修复（0.3.25）
 
 - 修复（0.3.24 里免码回连仍然失败，`verifiedAt` 依旧为空）：根因是无线链路把认证工作拆在了两个会话里——蓝牙阶段完成认证、拿到的是蓝牙阶段的 `AuthLayer`；进 WiFi 阶段时新建的内嵌 `ReceiverSession` 里 `auth` 只在有线业务 19 端口那条路上赋值，无线永远为 `null`，于是无线首帧走到 `onFirstVideoFrame()` 时没有认证层可写，日志里那句「首帧视频已建立，但没有认证层，本次不写真机确认时间」就是这么来的。现在 `WirelessLayers.wifiPhase()` 增加 `auth` 参数，`WirelessReceiverSession.startWifiPhase()` 把蓝牙阶段的认证层交下去，`WifiPhaseLayers.onFirstVideoFrame()` 转调该认证层，无线首帧终于能写出真机确认时间。
 - 修复（首帧确认回落）：`ReceiverSession.feedVideo()` 优先用本会话认证层写确认时间，取不到时回落到 `layers.onFirstVideoFrame()`，日志区分「本会话认证层 / 蓝牙阶段认证层」，避免以后再出现静默不写库。

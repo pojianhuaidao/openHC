@@ -13,6 +13,9 @@ import io.github.gcbond.openhc.BuildConfig
 import io.github.gcbond.openhc.IdentityLoader
 import io.github.gcbond.openhc.audio.MicPermission
 import io.github.gcbond.openhc.connection.DeviceInfo
+import io.github.gcbond.openhc.core.auth.LocalAuthId
+import io.github.gcbond.openhc.core.auth.ServiceId
+import io.github.gcbond.openhc.core.common.identity.DeviceId
 import io.github.gcbond.openhc.connection.UsbAutoConnect
 import io.github.gcbond.openhc.identity.BuildStamp
 import io.github.gcbond.openhc.platform.wifi.HotspotProbe
@@ -171,6 +174,8 @@ internal object DiagnosticsExport {
             "麦克风（上行）" to micFact(app),
             // 0.3.22：0x8080 / errorCode=17 的直接对照数据（对端 id 前 16 位、写库时刻、真机确认时刻、是否待重配）。
             "配对记录（0x8080 排查）" to pairingFact(app),
+            // 0.3.26：本机认证身份的现值和期望值（authId 后 8 位 = 公钥指纹），用于判断「手机按 authId 拿错公钥」。
+            "认证身份（免码回连排查）" to authIdentityFact(app),
         )
     }
 
@@ -229,6 +234,43 @@ internal object DiagnosticsExport {
             val pending = if (fact.reconnectPending) "是" else "否"
             "${fact.peerId.take(16)}：写库 $written，原真机确认 $originalVerified，当前有效 $valid，待重配 $pending"
         }
+    }
+
+    /**
+     * 0.3.26：本机认证身份（authId）与长期身份公钥指纹。
+     *
+     * 免码回连被手机回 `0x8080 / errorCode=17` 时，两种可能的死因必须能一眼分开：
+     * ①手机按 authId 拿的是旧公钥（0.3.25 及以前的错位）——那这里报出来的 authId 后 8 位会与其公钥指纹对不上；
+     * ②报文本身算错——那这里一切自洽，问题在别处。
+     * 所以这行同时给「库里现存的每个本机身份」和「按当前蓝牙地址应得的 authId 前缀 + 该身份指纹」。
+     * 只输出 authId 与指纹（公钥摘要），不输出私钥、不含公钥原文。
+     */
+    private fun authIdentityFact(app: Context): String {
+        val loaded = IdentityLoader.load(app)
+        if (loaded !is IdentityLoader.Result.Loaded) {
+            return identityFact(app)
+        }
+        val store = runCatching { FileTrustStore.open(File(app.noBackupFilesDir, TRUST_DIR)) }
+            .getOrElse { return "读不到信任库（${it.javaClass.simpleName}）" }
+        val serviceId = ServiceId.of(loaded.assets.authService)
+        val identities = runCatching { store.localIdentities(serviceId) }
+            .getOrElse { return "读不到本机身份（${it.javaClass.simpleName}）" }
+        val prefix = DeviceInfo.systemBluetoothAddress()
+            ?.let { address -> runCatching { DeviceId.hex(loaded.assets.host, address) }.getOrNull() }
+            ?.take(LocalAuthId.DEVICE_PREFIX_LENGTH)
+        if (prefix == null) {
+            return "读不到车机蓝牙地址，算不出 authId 前缀；库里本机身份 ${identities.size} 个"
+        }
+        if (identities.isEmpty()) {
+            return "前缀 $prefix；库里没有本机身份——下次连手机会新生密钥，authId 后 8 位随公钥变化，手机必然要重配一次"
+        }
+        val detail = identities.joinToString("；") { identity ->
+            val authId = String(identity.authId, Charsets.US_ASCII)
+            val fingerprint = LocalAuthId.fingerprint(identity.publicKey)
+            val bound = LocalAuthId.matches(identity.authId, prefix, identity.publicKey)
+            "$authId（公钥指纹 $fingerprint，符合新规则 ${yesNo(bound)}）"
+        }
+        return "前缀 $prefix；库里本机身份 ${identities.size} 个：$detail"
     }
 
     /** 时间戳按导出文件的本地时间写法，方便和日志行、手机端日志直接对时。 */

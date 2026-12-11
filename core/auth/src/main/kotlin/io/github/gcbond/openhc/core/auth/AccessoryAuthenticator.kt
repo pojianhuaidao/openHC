@@ -94,12 +94,23 @@ class AccessoryAuthConfig(
     val peerAuthId: String,
     /** 本次首次配对用的连接码；为 null 表示不允许 PIN 配对（只接受免码回连）。 */
     pin: String?,
+    /**
+     * 0.3.26：authId 的设备派生前缀（56 位十六进制）。非 null 时本机 authId 不再等于 [selfAuthId]，
+     * 而是「前缀 + 已落盘身份公钥指纹」（见 [LocalAuthId] 与 [TrustStore.ensureLocalIdentity]）。
+     * null 表示沿用 0.3.25 的老规则（本机 authId 就是 [selfAuthId]），只给老调用点与测试用。
+     */
+    val authIdPrefix: String? = null,
 ) {
     private val pinBytes: ByteArray? = pin?.toByteArray(Charsets.US_ASCII)
 
     init {
         requireAuthId(selfAuthId, "selfAuthId")
         requireAuthId(peerAuthId, "peerAuthId")
+        if (authIdPrefix != null) {
+            require(LocalAuthId.isValidPrefix(authIdPrefix)) {
+                "authIdPrefix 必须是 ${LocalAuthId.DEVICE_PREFIX_LENGTH} 位十六进制，实际「$authIdPrefix」"
+            }
+        }
         require(service.packageName.toByteArray(Charsets.UTF_8).size <= MAX_SERVICE_FIELD_BYTES) { "packageName 过长" }
         require(service.serviceType.toByteArray(Charsets.UTF_8).size <= MAX_SERVICE_FIELD_BYTES) { "serviceType 过长" }
         if (pin != null) {
@@ -144,7 +155,10 @@ sealed class AccessoryAction {
         override fun toString(): String = "Progress($result)"
     }
 
-    /** 认证成功。[sessionKey] 是 16 字节会话密钥，调用方用完应清零，不要写日志。 */
+    /**
+     * 认证成功。[sessionKey] 是协商出的会话密钥（长度按手机 0x0011 请求里的 `keyLength`，缺省 16 字节，取值 16～64），
+     * 调用方用完应清零，不要写日志。
+     */
     class Succeeded(val sessionKey: ByteArray) : AccessoryAction() {
         override fun toString(): String = "Succeeded(sessionKey=${sessionKey.size} 字节)"
     }
@@ -185,14 +199,36 @@ sealed class AuthFailure {
         val verifiedAt: Long? = null,
         /** 0.3.23：拒绝发生时信任库里的配对记录条数 */
         val recordCount: Int? = null,
+        /**
+         * 0.3.26：拒绝发生时**本机**当前使用的认证身份（64 位十六进制）与它的公钥指纹。
+         *
+         * 手机回 errorCode=17（[HcError.VERIFY_PROOF_FAILED]）只有两种可能：它按 authId 找错了车机公钥，
+         * 或者本次 authData 签名/加密算错。只有把「本次 authId + 公钥指纹」打在拒绝点上，
+         * 才能和手机端记下的 authId、导出头部看到的身份对上，一句话分清是哪一种。
+         * 为空表示调用方没提供（老版本日志格式）。
+         */
+        val selfAuthId: String? = null,
+        /** 0.3.26：本机长期身份公钥指纹（SHA-256 前 4 字节，8 位大写十六进制）；正常情况下等于 [selfAuthId] 后 8 位。 */
+        val selfKeyFingerprint: String? = null,
+        /**
+         * 0.3.26：本次会话首次建立的长期身份是不是**新生成/刚换号**的。
+         *
+         * 是 → 手机上的旧公钥必然对不上，这是一次「必被拒」的会话，只能重新配对；
+         * 否 → 身份早就落盘且没换过，被拒要往报文/手机侧记录查。
+         */
+        val selfIdentityNew: Boolean? = null,
     ) : AuthFailure() {
         override fun toString(): String {
-            val extra = ArrayList<String>(5)
+            val extra = ArrayList<String>(8)
             peerId?.let { extra += "peer=$it" }
             recordWrittenAt?.let { extra += "记录写入时间=$it" }
             reconnectPending?.let { extra += "待重配=$it" }
             extra += if (verifiedAt == null) "真机确认时间=无" else "真机确认时间=$verifiedAt"
             recordCount?.let { extra += "信任库记录数=$it" }
+            // 0.3.26：errorCode=17 的判定性诊断（本机 authId / 公钥指纹 / 身份是否本次新生）。
+            selfAuthId?.let { extra += "本机authId=$it" }
+            selfKeyFingerprint?.let { extra += "身份公钥指纹=$it" }
+            selfIdentityNew?.let { extra += "本次新生身份=${if (it) "是" else "否"}" }
             return if (extra.isEmpty()) "Peer($errorCode)" else "Peer($errorCode, ${extra.joinToString(", ")})"
         }
     }

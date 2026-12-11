@@ -101,12 +101,141 @@ class TrustedPeer(
 }
 
 /**
+ * 0.3.26：本机认证身份（authId）的构造规则——**authId 必须由已落盘的长期身份公钥派生**。
+ *
+ * 为什么必须绑定（审计报告《免码回连失败车机侧根因审计-0.3.25》§5.2 方案 A）：
+ * 0.3.25 及以前 authId 只由「车型编号 + 蓝牙地址」确定性派生（[io.github.gcbond.openhc.core.common.identity.DeviceId]），
+ * 重装应用、清数据都不会变；而长期身份私钥（LTPK）在没有本地身份时是随机新生成的。于是同一台车机在手机上
+ * 表现为「authId 没变、公钥换了」——手机按 authId 缓存着旧公钥，免码回连时验签本次 authData 必然失败，
+ * 回 `0x8080 / errorCode=17`（[HcError.VERIFY_PROOF_FAILED]）。
+ *
+ * 现在的规则：authId = `[DEVICE_PREFIX_LENGTH]` 位设备派生前缀 + `[FINGERPRINT_LENGTH]` 位公钥指纹，共 64 位大写十六进制。
+ * 换了公钥 authId 就跟着换，手机不会再拿错公钥验签。
+ */
+object LocalAuthId {
+    /** 前缀长度：取 `DeviceId.hex(车型编号, 蓝牙地址)` 的前 56 位（与 0.3.25 的 authId 同源，便于对日志）。 */
+    const val DEVICE_PREFIX_LENGTH = 56
+
+    /** 指纹长度：SHA-256(长期身份公钥) 前 4 字节的大写十六进制，即 8 位。 */
+    const val FINGERPRINT_LENGTH = 8
+
+    /** authId 总长度：认证协议的 `selfAuthId` / `peerAuthId` 上限就是 64 字节 ASCII。 */
+    const val TOTAL_LENGTH = DEVICE_PREFIX_LENGTH + FINGERPRINT_LENGTH
+
+    /** 前缀是否合法：正好 56 位十六进制。 */
+    fun isValidPrefix(prefix: String): Boolean =
+        prefix.length == DEVICE_PREFIX_LENGTH && prefix.all { it in '0'..'9' || it in 'A'..'F' || it in 'a'..'f' }
+
+    /** 长期身份公钥指纹：SHA-256 前 4 字节的**大写**十六进制（8 位），与 authId 后半段同形。诊断导出报的就是它。 */
+    fun fingerprint(publicKey: ByteArray): String =
+        Sha256.digest(publicKey).copyOf(FINGERPRINT_LENGTH / 2).toHex(upperCase = true)
+
+    /** 按方案 A 派生 authId：前缀 + 公钥指纹。 */
+    fun derive(prefix: String, publicKey: ByteArray): String {
+        require(isValidPrefix(prefix)) { "authId 前缀必须是 $DEVICE_PREFIX_LENGTH 位十六进制，实际「$prefix」" }
+        return prefix + fingerprint(publicKey)
+    }
+
+    /** 这个 authId 是否就是「前缀 + 该公钥」派生出来的（前缀为空表示不启用绑定，一律视为匹配）。 */
+    fun matches(authId: ByteArray, prefix: String?, publicKey: ByteArray): Boolean {
+        if (prefix == null) return true
+        return String(authId, Charsets.US_ASCII) == derive(prefix, publicKey)
+    }
+}
+
+/**
+ * 0.3.26：统一身份入口（[TrustStore.ensureLocalIdentity]）的返回值。
+ *
+ * [created] 表示这次是**新生成的密钥**（库里原本没有可用身份），[rekeyed] 表示沿用了旧密钥种子、但按新规则换了 authId
+ * （0.3.25 及以前落盘的旧身份升级时走这一支）。两者对诊断都关键：手机报 errorCode=17 时，
+ * 「本次新生/换号」就意味着手机上的旧公钥一定对不上，不是协议报文的问题。
+ */
+class EnsuredLocalIdentity(val identity: LocalIdentity, val created: Boolean, val rekeyed: Boolean = false) {
+    /** 身份公钥指纹（8 位大写十六进制），诊断里与 authId 的后 8 位应当一致。 */
+    val keyFingerprint: String get() = LocalAuthId.fingerprint(identity.publicKey)
+
+    override fun toString(): String =
+        "EnsuredLocalIdentity(authId=${String(identity.authId, Charsets.US_ASCII)}，" +
+            "指纹=$keyFingerprint，新建=$created，换号=$rekeyed)"
+}
+
+/**
  * 长期身份与信任关系的存储接口。core 只定义接口和一个内存实现；落盘（以及加密保护私钥）由平台层实现。
  *
  * 认证只在首次配对成功时写一次（[commitPairing]），失败的会话不改动存储。
  */
 interface TrustStore {
     fun findLocalIdentity(serviceId: ServiceId, authId: ByteArray): LocalIdentity?
+
+    /**
+     * 0.3.26：列出某个认证服务身份下的**全部**本机长期身份。默认实现返回空列表（不认识这种存储）。
+     *
+     * 只给 [ensureLocalIdentity] 用：判断「库里到底有没有可用身份」不能只按 authId 查——authId 规则一变，
+     * 按新 authId 必然查不到，会误判成「没有身份」而再生成一把新密钥，这正是 0.3.25 的错位根源。
+     */
+    fun localIdentities(serviceId: ServiceId): List<LocalIdentity> = emptyList()
+
+    /**
+     * 0.3.26：单独写一条本机长期身份（覆盖同 serviceId 下同 authId、以及同私钥种子的旧记录）。默认实现抛 [IOException]。
+     *
+     * 与 [commitPairing] 分开：身份要在配对**之前**就落盘，这样同一进程内 authId 与私钥永远同源，
+     * 不存在「先按旧密钥算 authId、再生成新密钥」的窗口。
+     */
+    @Throws(IOException::class)
+    fun saveLocalIdentity(identity: LocalIdentity) {
+        throw IOException("这个存储不支持单独保存本机身份")
+    }
+
+    /**
+     * 0.3.26：统一的本机身份入口（方案 A 的唯一入口）。
+     *
+     * [authIdPrefix] 为 null 时退回 0.3.25 的行为（按 [selfAuthId] 查，找不到就新建），仅给老调用点与测试用；
+     * 车机侧两条通道都会传前缀，此时：
+     * 1. 库里已有「前缀 + 该身份公钥指纹」完全匹配的身份 → 直接用（[EnsuredLocalIdentity.created] = false）；
+     * 2. 库里只有一条旧身份、authId 不符合新规则（0.3.25 及以前落盘的）→ 沿用它的**密钥种子**、按新规则换 authId 后落盘
+     *    （[EnsuredLocalIdentity.rekeyed] = true）——换号不换钥，手机侧看到的是一台新 authId 的车机，会要求重新配一次码；
+     * 3. 什么都没有 → 用 [seedSource] 生成新种子并**先落盘**再返回（[EnsuredLocalIdentity.created] = true）。
+     */
+    @Throws(IOException::class)
+    fun ensureLocalIdentity(
+        serviceId: ServiceId,
+        selfAuthId: String,
+        authIdPrefix: String? = null,
+        seedSource: () -> ByteArray,
+    ): EnsuredLocalIdentity {
+        if (authIdPrefix == null) {
+            val found = findLocalIdentity(serviceId, selfAuthId.toByteArray(Charsets.US_ASCII))
+                ?: return EnsuredLocalIdentity(LocalIdentity(serviceId, selfAuthId.toByteArray(Charsets.US_ASCII), seedSource()), created = true)
+            return EnsuredLocalIdentity(found, created = false, rekeyed = false)
+        }
+        require(LocalAuthId.isValidPrefix(authIdPrefix)) {
+            "authId 前缀必须是 ${LocalAuthId.DEVICE_PREFIX_LENGTH} 位十六进制，实际「$authIdPrefix」"
+        }
+        val existing = localIdentities(serviceId)
+        // ① 已有按新规则派生、且与自身公钥对得上的身份：直接复用。
+        existing.firstOrNull { identity ->
+            String(identity.authId, Charsets.US_ASCII) == LocalAuthId.derive(authIdPrefix, identity.publicKey)
+        }?.let { return EnsuredLocalIdentity(it, created = false, rekeyed = false) }
+        // ② 旧身份升级：沿用种子，只按新规则换 authId 并落盘。
+        existing.singleOrNull()?.let { legacy ->
+            val rekeyed = LocalIdentity(
+                serviceId = serviceId,
+                authId = LocalAuthId.derive(authIdPrefix, legacy.publicKey).toByteArray(Charsets.US_ASCII),
+                privateKey = legacy.privateKey,
+            )
+            saveLocalIdentity(rekeyed)
+            return EnsuredLocalIdentity(rekeyed, created = false, rekeyed = true)
+        }
+        // ③ 全新：种子只取一次，先落盘再返回，避免「算完 authId 才生成密钥」这类错位重现。
+        val seed = seedSource()
+        val identity = LocalIdentity(
+            serviceId = serviceId,
+            authId = LocalAuthId.derive(authIdPrefix, Ed25519Keys.publicKey(seed)).toByteArray(Charsets.US_ASCII),
+            privateKey = seed,
+        )
+        saveLocalIdentity(identity)
+        return EnsuredLocalIdentity(identity, created = true, rekeyed = false)
+    }
 
     fun findPeer(serviceId: ServiceId, authId: ByteArray): TrustedPeer?
 
@@ -244,6 +373,28 @@ class InMemoryTrustStore(initial: TrustStoreSnapshot = TrustStoreSnapshot.EMPTY)
     @Synchronized
     override fun findLocalIdentity(serviceId: ServiceId, authId: ByteArray): LocalIdentity? =
         identities.firstOrNull { it.matches(serviceId, authId) }
+
+    /** 0.3.26：某认证服务身份下的全部本机身份，供 [ensureLocalIdentity] 判定「有没有可复用/可换号的旧身份」。 */
+    @Synchronized
+    override fun localIdentities(serviceId: ServiceId): List<LocalIdentity> =
+        identities.filter { it.serviceId == serviceId }
+
+    /**
+     * 0.3.26：单独写一条本机身份，不动对端记录。
+     *
+     * 覆盖口径是「同一把长期密钥」而不是「同一个 authId」：authId 是从公钥派生的，规则一变（0.3.26 换号不换钥的
+     * 升级路径）同一把密钥就会换一个新 authId，按 authId 覆盖会把旧记录留在库里，导出诊断里凭空多出一条
+     * 「不符合新规则」的身份。这里顺手把同 serviceId、同私钥种子的旧记录一并替换掉。
+     */
+    @Synchronized
+    override fun saveLocalIdentity(identity: LocalIdentity) {
+        val seed = identity.privateKey
+        identities.removeAll { existing ->
+            existing.matches(identity.serviceId, identity.authId) ||
+                (existing.serviceId == identity.serviceId && existing.privateKey.contentEquals(seed))
+        }
+        identities.add(identity)
+    }
 
     @Synchronized
     override fun findPeer(serviceId: ServiceId, authId: ByteArray): TrustedPeer? =

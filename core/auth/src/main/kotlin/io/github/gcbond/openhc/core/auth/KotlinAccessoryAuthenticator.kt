@@ -25,6 +25,7 @@ import io.github.gcbond.openhc.core.auth.hichain.ExchangeServer
 import io.github.gcbond.openhc.core.auth.hichain.HcFailure
 import io.github.gcbond.openhc.core.auth.hichain.HiChainBuild
 import io.github.gcbond.openhc.core.auth.hichain.HiChainCode
+import io.github.gcbond.openhc.core.auth.hichain.HiChainLimits
 import io.github.gcbond.openhc.core.auth.hichain.HiChainParse
 import io.github.gcbond.openhc.core.auth.hichain.PakeEndRequest
 import io.github.gcbond.openhc.core.auth.hichain.PakeServer
@@ -62,10 +63,20 @@ class KotlinAccessoryAuthenticator(
 ) : AccessoryAuthenticator {
 
     private val serviceId = ServiceId.of(config.service)
-    private val selfId = config.selfAuthId.toByteArray(Charsets.US_ASCII)
+    /** 对端（手机）认证身份。 */
     private val peerId = config.peerAuthId.toByteArray(Charsets.US_ASCII)
     private val pin: ByteArray? = config.pin
     private val identity: LocalIdentity
+    /**
+     * 0.3.26：本机认证身份，**取自已落盘身份**，不再直接用 `config.selfAuthId`。
+     *
+     * 启用 authId 绑定时（[AccessoryAuthConfig.authIdPrefix] 非空）它等于「前缀 + 公钥指纹」，
+     * 与 `config.selfAuthId`（原始 deviceId）**不同**；报文里所有 selfId（PAKE/STS 的 peerId、0x8011 的 peerAuthId、
+     * 免码门禁查记录用的键）都必须用这一个值，否则手机按 0x8011 里的 authId 找不到对应公钥，又是一次 Peer(17)。
+     */
+    private val selfId: ByteArray get() = identity.authId
+    /** 0.3.26：本机身份是否本次会话新生/刚换号（诊断用，见 [AuthFailure.Peer.selfIdentityNew]）。 */
+    private var identityNew: Boolean = false
     /** 手机回 0x8080 拒绝后要能把本机这条记录回滚成未信任，所以是可写的（0.3.22）。 */
     override var peerTrusted: Boolean
         private set
@@ -111,8 +122,17 @@ class KotlinAccessoryAuthenticator(
         private set
 
     init {
-        identity = trustStore.findLocalIdentity(serviceId, selfId)
-            ?: LocalIdentity(serviceId, selfId, random.draw(Ed25519Keys.KEY_LENGTH))
+        // 0.3.26：身份一律走统一入口——先按「前缀 + 公钥指纹」确认库里已落盘的身份，必要时**先落盘**再回来用。
+        // 0.3.25 的写法（按 config.selfAuthId 直接查、查不到就随机生成一把留在内存里）会造出
+        // 「authId 没变、公钥换了」的错位，手机按 authId 取旧公钥验签必然失败（Peer(17)）。
+        val ensured = trustStore.ensureLocalIdentity(
+            serviceId = serviceId,
+            selfAuthId = config.selfAuthId,
+            authIdPrefix = config.authIdPrefix,
+            seedSource = { random.draw(Ed25519Keys.KEY_LENGTH) },
+        )
+        identity = ensured.identity
+        identityNew = ensured.created || ensured.rekeyed
         peerReconnectPending = trustStore.isReconnectPending(serviceId, peerId)
         // 0.3.23：能免码回连的配对记录必须“真机确认过”（verifiedAt 非空）。
         // 只写过库、没被真机确认的记录不再算可用，直接落 PIN / 二维码+配对码那条路。
@@ -189,6 +209,12 @@ class KotlinAccessoryAuthenticator(
                         reconnectPending = pending,
                         verifiedAt = deniedVerifiedAt,
                         recordCount = deniedRecords,
+                        // 0.3.26：拒绝点上交代「本机这次到底以哪个 authId、哪把公钥在说话」。
+                        // errorCode=17 只有两种可能：手机按 authId 找到了别的公钥，或本次报文算错。
+                        // 有这三项就能和手机端记下的 authId、导出头部的身份直接比对，不用再猜。
+                        selfAuthId = String(identity.authId, Charsets.US_ASCII),
+                        selfKeyFingerprint = LocalAuthId.fingerprint(identity.publicKey),
+                        selfIdentityNew = identityNew,
                     ),
                 ),
             )
@@ -534,7 +560,10 @@ class KotlinAccessoryAuthenticator(
             val key = sessionKey
             sessionKey = null
             finish()
-            actions += if (key != null && key.size == SESSION_KEY_LENGTH) {
+            // 0.3.26：会话密钥长度不再死盯 16。免码回连的 STS 结束密钥长度由手机在开始请求里声明
+            // （见 StsServer.requestedKeyLength），手机要 32 字节时本机也导 32 字节；只校验落在协议
+            // 允许区间内，否则「自己按请求算出的密钥」会被这里判成 INNER_ERROR，手机那头照样认证失败。
+            actions += if (key != null && key.size in HiChainLimits.KEY_LENGTH_MIN..HiChainLimits.KEY_LENGTH_MAX) {
                 AccessoryAction.Succeeded(key)
             } else {
                 AccessoryAction.Failed(AuthFailure.Local(HcError.INNER_ERROR))

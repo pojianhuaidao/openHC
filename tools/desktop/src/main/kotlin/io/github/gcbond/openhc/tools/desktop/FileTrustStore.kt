@@ -33,6 +33,19 @@ internal class FileTrustStore private constructor(
     override fun findLocalIdentity(serviceId: ServiceId, authId: ByteArray): LocalIdentity? =
         memory.findLocalIdentity(serviceId, authId)
 
+    /** 0.3.26：全部本机身份，供统一入口判定复用/换号（与 app 侧 FileTrustStore 同语义）。 */
+    @Synchronized
+    override fun localIdentities(serviceId: ServiceId): List<LocalIdentity> = memory.localIdentities(serviceId)
+
+    /** 0.3.26：本机长期身份先落盘，写盘成功再换内存。 */
+    @Synchronized
+    override fun saveLocalIdentity(identity: LocalIdentity) {
+        val next = InMemoryTrustStore(memory.snapshot())
+        next.saveLocalIdentity(identity)
+        PrivateFiles.writeAtomically(file, TrustStoreCodec.encode(next.snapshot()))
+        memory = next
+    }
+
     @Synchronized
     override fun findPeer(serviceId: ServiceId, authId: ByteArray): TrustedPeer? = memory.findPeer(serviceId, authId)
 

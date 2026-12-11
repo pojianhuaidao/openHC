@@ -1,6 +1,7 @@
 package io.github.gcbond.openhc.core.session
 
 import io.github.gcbond.openhc.core.auth.HiCarAuthConfig
+import io.github.gcbond.openhc.core.auth.LocalAuthId
 import io.github.gcbond.openhc.core.auth.TrustStore
 import io.github.gcbond.openhc.core.common.identity.IdentityAssets
 import io.github.gcbond.openhc.core.dmsdp.DmsdpConfig
@@ -80,6 +81,16 @@ class ReceiverConfig(
     /** 本机 deviceId（64 位大写十六进制）：认证里的本机身份、设备会话里的本机标识都用它。 */
     val deviceId: String = NearbySession.deviceId(identity.host, bluetoothAddress)
 
+    /**
+     * 0.3.26：认证身份（authId）的设备派生前缀 = [deviceId] 前 56 位。
+     *
+     * 认证身份不再直接等于 [deviceId]：后面 8 位由已落盘长期身份公钥的 SHA-256 指纹补上
+     * （见 [io.github.gcbond.openhc.core.auth.LocalAuthId] 与 [TrustStore.ensureLocalIdentity]），
+     * 保证「换公钥就换 authId」，手机不会拿着旧公钥来验签（0.3.25 免码回连 Peer(17) 的根因）。
+     * [deviceId] 本身照旧用于设备会话与 carInfo，不受影响。
+     */
+    val authIdPrefix: String = deviceId.take(LocalAuthId.DEVICE_PREFIX_LENGTH)
+
     /** 设备会话里报给手机的蓝牙地址文本：大写、冒号分隔；取不到时与 nearby 层一样用 `02:00:00:00:00:00`。 */
     val bluetoothText: String = normalizeBluetooth(bluetoothAddress)
 
@@ -101,7 +112,7 @@ class ReceiverConfig(
     fun carInfo(): ByteArray = NearbySession.carInfo(identity.host, bluetoothAddress, localIp, controlPort)
 
     internal fun authConfig(): HiCarAuthConfig =
-        HiCarAuthConfig(identity.authService, deviceId, authEnvelopeVersion, pin)
+        HiCarAuthConfig(identity.authService, deviceId, authEnvelopeVersion, pin, authIdPrefix = authIdPrefix)
 
     internal fun dmsdpConfig(phoneIp: String, phoneVersion: String? = null): DmsdpConfig = DmsdpConfig(
         host = identity.host,

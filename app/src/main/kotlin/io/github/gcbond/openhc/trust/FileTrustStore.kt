@@ -102,6 +102,22 @@ class FileTrustStore private constructor(
     override fun findLocalIdentity(serviceId: ServiceId, authId: ByteArray): LocalIdentity? =
         memory.findLocalIdentity(serviceId, authId)
 
+    /** 0.3.26：某认证服务身份下的全部本机身份，供统一入口 [TrustStore.ensureLocalIdentity] 判定复用/换号。 */
+    @Synchronized
+    override fun localIdentities(serviceId: ServiceId): List<LocalIdentity> = memory.localIdentities(serviceId)
+
+    /**
+     * 0.3.26：把本机长期身份**先落盘**。与 [commitPairing] 同样先在副本上改、写盘成功再换内存，
+     * 写不进去时内存与文件都保持原样（此时异常抛给认证层，身份没落盘就不该按新 authId 继续握手）。
+     */
+    @Synchronized
+    override fun saveLocalIdentity(identity: LocalIdentity) {
+        val next = InMemoryTrustStore(memory.snapshot())
+        next.saveLocalIdentity(identity)
+        writeAtomically(file, TrustStoreCodec.encode(next.snapshot()))
+        memory = next
+    }
+
     @Synchronized
     override fun findPeer(serviceId: ServiceId, authId: ByteArray): TrustedPeer? = memory.findPeer(serviceId, authId)
 
