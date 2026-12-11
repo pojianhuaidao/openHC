@@ -151,12 +151,13 @@ class ReceiverConfig(
 
     /**
      * 认证握手应答里回给手机的车机信息（值都是字符串）：有线连接的连接能力取值、完整车型编号、品牌。
-     * 车型和品牌来自身份资产。
+     * 车型来自身份资产；品牌取 `deviceName`，手机端列表显示的就是它——0.3.29 起改成这样，
+     * 以前回 `host.brand`（值是 `car`），手机上一直显示成 “Car”，跟连接参数里写的车机名对不上。
      */
     internal fun authDeviceInfo(): Map<String, String> = linkedMapOf(
         "CONNECT_ABILITY_KEY" to CONNECT_ABILITY_WIRED,
         "CAR_MODE_ID" to identity.host.fullModel,
-        "CAR_BRAND" to identity.host.brand,
+        "CAR_BRAND" to identity.host.deviceName,
     )
 
     override fun toString() =

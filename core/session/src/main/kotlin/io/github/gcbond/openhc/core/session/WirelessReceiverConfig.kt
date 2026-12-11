@@ -113,11 +113,14 @@ class WirelessReceiverConfig(
         authIdPrefix = authIdPrefix,
     )
 
-    /** 认证握手应答里回给手机的车机信息：连接能力（只无线 1，无线和 USB 都支持 3）、完整车型编号、品牌。 */
+    /**
+     * 认证握手应答里回给手机的车机信息：连接能力（只无线 1，无线和 USB 都支持 3）、完整车型编号、品牌。
+     * 品牌取 `deviceName`，手机端列表显示的就是它（0.3.29 起；以前用 `host.brand`，值是 `car`，手机显示 “Car”）。
+     */
     internal fun authDeviceInfo(): Map<String, String> = linkedMapOf(
         "CONNECT_ABILITY_KEY" to if (supportsUsb) CONNECT_ABILITY_BOTH else CONNECT_ABILITY_WIRELESS,
         "CAR_MODE_ID" to identity.host.fullModel,
-        "CAR_BRAND" to identity.host.brand,
+        "CAR_BRAND" to identity.host.deviceName,
     )
 
     override fun toString() = "WirelessReceiverConfig(画布=${display.width}x${display.height}@${display.fps})"

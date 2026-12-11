@@ -206,11 +206,17 @@ internal object DiagnosticsExport {
      * 0.3.28：手机端记这台车用的名字——`host.deviceName`，也就是 HiCar 服务声明、设备信息里给手机的名字。
      * 蓝牙适配器名（上面那行）是系统给的，身份里的名字是这份连接参数给的，两者本来就不同，
      * 以前日志里完全看不到这一项，手机显示「Car」还是「Huawei Hicar」都只能靠猜。
+     *
+     * 0.3.29：认证握手应答里 `CAR_BRAND` 以前回 `host.brand`（值是 `car`），手机列表按它显示成「Car」，
+     * 与这里的 deviceName 不是一回事。现在两处统一取 deviceName，这里把 brand 也一并打出来，
+     * 方便对照手机端到底显示哪一个。
      */
     private fun deviceNameFact(app: Context): String = when (val loaded = IdentityLoader.load(app)) {
         is IdentityLoader.Result.Loaded -> {
-            val name = loaded.assets.host.deviceName
-            if (name.isBlank()) "空（手机端会自己编一个）" else name
+            val host = loaded.assets.host
+            val name = host.deviceName
+            val shown = if (name.isBlank()) "空（手机端会自己编一个）" else name
+            "$shown（握手回给手机的 CAR_BRAND 也用它；身份里的 host.brand=${host.brand} 现在不参与显示）"
         }
         IdentityLoader.Result.Missing -> "缺（这份安装包里没有 assets/hicar-identity.json）"
         is IdentityLoader.Result.Invalid -> "不能用（${loaded.reason}）"

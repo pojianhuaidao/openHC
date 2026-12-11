@@ -754,6 +754,10 @@ class WirelessReceiverSessionTest {
         assertEquals(NearbySession.deviceId(Synthetic.IDENTITY.host, Synthetic.BLUETOOTH), config.deviceId)
         assertEquals("3", config.authDeviceInfo()["CONNECT_ABILITY_KEY"])
         assertEquals("1", WirelessSynthetic.config(supportsUsb = false).authDeviceInfo()["CONNECT_ABILITY_KEY"])
+        // 手机端列表显示的车机名取 deviceName，不是 host.brand（brand 是车型品牌串，值是 car，显示出来就是 “Car”）。
+        assertEquals(Synthetic.IDENTITY.host.fullModel, config.authDeviceInfo()["CAR_MODE_ID"])
+        assertEquals(Synthetic.IDENTITY.host.deviceName, config.authDeviceInfo()["CAR_BRAND"])
+        assertEquals(Synthetic.IDENTITY.host.deviceName, WirelessSynthetic.config(supportsUsb = false).authDeviceInfo()["CAR_BRAND"])
         assertTrue(config.qrCode(WirelessSynthetic.PIN).endsWith("&pin=${WirelessSynthetic.PIN}&ability=6"))
         assertTrue(WirelessSynthetic.config(supportsUsb = false).qrCode("000000").endsWith("&ability=4"))
         assertFalse(config.authConfig(WirelessSynthetic.PIN).usbConnection)
