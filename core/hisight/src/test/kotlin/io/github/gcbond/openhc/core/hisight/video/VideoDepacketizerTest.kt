@@ -264,6 +264,27 @@ class VideoDepacketizerTest {
     }
 
     @Test
+    fun misalignedStreamResyncsInsteadOfKillingTheSession() {
+        // 手机侧包边界错位：视频通道前多出 4 字节（真机日志里读到的 2262911856 = 0x86DE…，正是 RTP 头本身）。
+        // 0.3.26 及以前这里直接判协议错误、整个会话结束；0.3.27 起按字节滑动重新对齐，只丢这一段。
+        val junk = byteArrayOf(0x86.toByte(), 0xDE.toByte(), 0x00, 0x00)
+        val (video, got) = run(listOf(junk) + frame(5, 100, 3000) + frame(5, 103, 6000))
+        assertEquals(listOf(100, 103), got.map { it.first })
+        assertEquals(null, got[0].gap)
+        assertEquals(2L, video.framesDelivered)
+    }
+
+    @Test
+    fun resyncGivesUpWhenNothingLooksLikeAPacketLength() {
+        // 整段都对不上包长：滑满 RESYNC_LIMIT 仍然是失败，不能无限吞数据。
+        val broken = VideoDepacketizer(key) {}
+        assertFailsWith<MalformedMessageException> {
+            val noise = ByteArray(5000) { 0xFF.toByte() }
+            broken.feed(noise, 0, noise.size)
+        }
+    }
+
+    @Test
     fun otherErrorsAreStillFatal() {
         // 序号接着、同一帧里时间戳却变了：不是断档，照旧判失败。
         val a = frame(5, 100, 3000)

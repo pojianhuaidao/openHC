@@ -141,6 +141,18 @@ object LocalAuthId {
         if (prefix == null) return true
         return String(authId, Charsets.US_ASCII) == derive(prefix, publicKey)
     }
+
+    /**
+     * 0.3.27：这个 authId 是否已经是「某前缀 + 自身公钥指纹」的自洽形态（不看前缀具体是什么）。
+     *
+     * 用于把 authId **锚定**在已落盘的身份上：deviceId 依赖蓝牙地址，车机上不同取址路径（SYSTEM_PROPERTY、
+     * `/mnt/vendor/btmac.txt` 被 SELinux 拦后回退占位地址）会算出不同前缀。若每次连接都按当前前缀重写 authId，
+     * 手机上缓存的旧 authId 就对不上本次报文的 authId，免码回连会被 Peer(17) 拒绝（0.3.26 真机日志里的连不上）。
+     */
+    fun isAnchored(authId: ByteArray, publicKey: ByteArray): Boolean {
+        val text = String(authId, Charsets.US_ASCII)
+        return text.length == TOTAL_LENGTH && text.endsWith(fingerprint(publicKey))
+    }
 }
 
 /**
@@ -216,8 +228,17 @@ interface TrustStore {
         existing.firstOrNull { identity ->
             String(identity.authId, Charsets.US_ASCII) == LocalAuthId.derive(authIdPrefix, identity.publicKey)
         }?.let { return EnsuredLocalIdentity(it, created = false, rekeyed = false) }
+        // ①' 0.3.27：已有身份、authId 已经是「某前缀 + 自身公钥指纹」的自洽形态 → **锚定**它，不再按当前设备前缀改写。
+        //     deviceId 由车型编号 + 蓝牙地址派生，而蓝牙地址在车机上有多种取址路径且可能失败（本次日志里
+        //     `/mnt/vendor/btmac.txt` 被 SELinux 拒绝读、连接侧走 SYSTEM_PROPERTY，诊断侧另一条路径算出不同前缀），
+        //     于是同一台车机的设备前缀会在 7816E6C7… / D34C307C… 之间漂移。0.3.26 每次都按当前前缀重写 authId，
+        //     手机侧缓存的仍是上次配对时的 authId，免码回连验签必然失败并回 Peer(17)，车机再把自己标成待重配，
+        //     之后永远等扫码 —— 这就是「连不上」的直接原因。
+        //     公钥没变就不该换 authId：只要后缀指纹对得上自己这把公钥，就一直沿用库里那条。
+        existing.firstOrNull { identity -> LocalAuthId.isAnchored(identity.authId, identity.publicKey) }
+            ?.let { return EnsuredLocalIdentity(it, created = false, rekeyed = false) }
         // ② 旧身份升级：沿用种子，只按新规则换 authId 并落盘。
-        existing.singleOrNull()?.let { legacy ->
+        existing.firstOrNull()?.let { legacy ->
             val rekeyed = LocalIdentity(
                 serviceId = serviceId,
                 authId = LocalAuthId.derive(authIdPrefix, legacy.publicKey).toByteArray(Charsets.US_ASCII),

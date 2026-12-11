@@ -1,4 +1,11 @@
-## 未发布（0.3.26）
+## 未发布（0.3.27）
+
+- 修复（真机「连不上」的根因：本机 authId 随蓝牙地址取址路径漂移）：`deviceId` 由车型编号 + 蓝牙地址派生，而车机上蓝牙地址有多条取址路径、还可能读不到（本次日志 `denied getattr /mnt/vendor/btmac.txt`），连接侧走 SYSTEM_PROPERTY、诊断侧另一条路径，于是同一台车机的前缀在 `7816E6C7…` 与 `D34C307C…` 之间来回变。0.3.26 的 `ensureLocalIdentity()` 每次都按当前前缀重写 authId，手机侧缓存的却是上一次配对时的 authId，免码回连验签必然失败、回 `0x8080` / `errorCode=17`，车机随即把自己标成「待重配」只等扫码——用户看到的就是连不上。现在：已有身份只要 authId 已经是「某前缀 + 自身公钥指纹」的自洽形态，就**锚定**它一直沿用（新增 `LocalAuthId.isAnchored()`），公钥不变则 authId 永不变；只有 0.3.25 及以前遗留的、后缀不是本钥指纹的旧身份才会按当前前缀补齐一次。
+- 修复（投屏「卡退出」的根因：视频 RTP 一处字节错位直接把整条会话判成协议错误）：`VideoDepacketizer` 读到非法包长（本次日志 `视频 RTP 包长 2262911856 不在 1..10MiB`，0x86DE… 正是 RTP 头本身）原来立即抛错结束会话。现在改为按字节滑动重新对齐，只丢错位那一段、把半截 PES 清掉，接上后续包继续投屏；连续滑动超过 `RESYNC_LIMIT`（4096 字节）仍对不上才判失败，不会无限吞数据。收尾检查也放宽：重同步没对齐时尾部残留的 1..3 字节垃圾不再判失败。
+- 测试：`LocalAuthIdTest.authIdStaysAnchoredWhenDevicePrefixDrifts`（设备前缀变了、身份和 authId 不变）；`VideoDepacketizerTest.misalignedStreamResyncsInsteadOfKillingTheSession`（前插 4 字节垃圾仍能解出后续两帧）、`resyncGivesUpWhenNothingLooksLikeAPacketLength`（整段对不上包长仍然失败）。
+- 版本号升到 0.3.27（327）。
+
+## 已发布（0.3.26）
 
 - 修复（免码回连被 `0x8080` / `errorCode=17` 拒的根因：本机 authId 与长期身份公钥不是一套）：审计确认 `0x8011` 报文字段、车机角色签名、`0x0023 ADD_AUTHINFO` 均无缺陷，问题在于 authId 只由「车型号 + 蓝牙 MAC」派生、跨重装清数据都不变，而长期身份密钥（LTPK）随信任库存亡、清数据后会重生——同一个 authId 先后对应两把公钥，手机按 authId 取回旧公钥验签必然失败。现在 authId 与身份公钥绑定：前 56 位仍是设备派生值（车型号 + 蓝牙 MAC，保证同机稳定），后 8 位取本机长期身份公钥 `SHA-256` 前 4 字节大写十六进制，总长仍是 64；公钥一变 authId 随之变，手机不会再用旧公钥来验新密钥。
 - 调整（身份只有一个入口，避免「先算 authId 再生成密钥」的错位复发）：新增 `TrustStore.ensureLocalIdentity()` 作为本机身份唯一创建入口，规则是「库里已有按新规则派生且对得上公钥的身份 → 复用；只有一条老身份 → 沿用它原来的密钥种子、只换 authId 后落盘（换号不换钥，手机需重配一次）；什么都没有 → 生成新种子并**先落盘再返回**」。两处 `ReceiverConfig` / `WirelessReceiverConfig` 都改成把 56 位前缀交下去，认证器内部所有报文（`0x8011` 的 `peerAuthId`、PAKE/STS 的 `peerId`、免码门禁的查记录键）统一用落盘身份的 authId，不再用配置里那串原始 deviceId。

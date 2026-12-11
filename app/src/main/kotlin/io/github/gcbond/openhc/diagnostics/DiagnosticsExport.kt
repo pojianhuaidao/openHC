@@ -267,8 +267,16 @@ internal object DiagnosticsExport {
         val detail = identities.joinToString("；") { identity ->
             val authId = String(identity.authId, Charsets.US_ASCII)
             val fingerprint = LocalAuthId.fingerprint(identity.publicKey)
+            // 0.3.27：authId 只要「后缀就是这把公钥的指纹」就算合规——设备前缀是随蓝牙地址走的，
+            // 这里算出的前缀和落盘时用的前缀不同，不代表身份有问题（反而说明地址取址路径又变了）。
             val bound = LocalAuthId.matches(identity.authId, prefix, identity.publicKey)
-            "$authId（公钥指纹 $fingerprint，符合新规则 ${yesNo(bound)}）"
+            val anchored = LocalAuthId.isAnchored(identity.authId, identity.publicKey)
+            val verdict = when {
+                bound -> yesNo(true)
+                anchored -> "是（已锚定；本行按当前地址算的前缀 $prefix 与落盘时不同，不会再改号）"
+                else -> yesNo(false)
+            }
+            "$authId（公钥指纹 $fingerprint，符合新规则 $verdict）"
         }
         return "前缀 $prefix；库里本机身份 ${identities.size} 个：$detail"
     }

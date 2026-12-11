@@ -157,6 +157,26 @@ class LocalAuthIdTest {
     }
 
     @Test
+    fun authIdStaysAnchoredWhenDevicePrefixDrifts() {
+        val store = InMemoryTrustStore()
+        val first = store.ensureLocalIdentity(serviceId, Synthetic.CAR_ID, prefix) { seed() }
+        val anchoredId = String(first.identity.authId, Charsets.US_ASCII)
+
+        // 车机换了一条蓝牙地址取址路径（SYSTEM_PROPERTY 与 btmac 文件读失败后的回退地址不同），设备前缀跟着变
+        val drifted = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF01234567"
+        assertTrue(LocalAuthId.isValidPrefix(drifted))
+        assertNotEquals(prefix, drifted)
+
+        val again = store.ensureLocalIdentity(serviceId, Synthetic.CAR_ID, drifted) { error("已有身份不该再取种子") }
+        assertFalse(again.created)
+        assertFalse(again.rekeyed)
+        // 公钥没变，authId 就不能变：一变，手机侧缓存的旧 authId 就对不上，免码回连会被 Peer(17) 拒
+        assertEquals(anchoredId, String(again.identity.authId, Charsets.US_ASCII))
+        assertEquals(1, store.snapshot().identities.size)
+        assertTrue(LocalAuthId.isAnchored(again.identity.authId, again.identity.publicKey))
+    }
+
+    @Test
     fun withoutPrefixKeepsLegacyBehaviour() {
         val store = InMemoryTrustStore()
         val ensured = store.ensureLocalIdentity(serviceId, Synthetic.CAR_ID, authIdPrefix = null) { seed() }

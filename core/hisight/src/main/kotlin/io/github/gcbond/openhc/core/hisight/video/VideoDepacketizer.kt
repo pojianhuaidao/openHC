@@ -49,6 +49,8 @@ internal class VideoDepacketizer(sessionKey: ByteArray, private val sink: Access
 
     /** 断档后还没接上：下一帧的开头之前的包都丢掉。 */
     private var resyncing = false
+    /** 0.3.27：连续滑动多少字节还在找合法包长（找到合法包长就清零）。 */
+    private var resyncBytes = 0
     /** 上一帧交出以后的断档情况，交出下一帧时放进 [AccessUnit.gapBefore]；没断档为 0 / -1。 */
     private var gapJumps = 0
     private var gapExpected = -1
@@ -96,8 +98,10 @@ internal class VideoDepacketizer(sessionKey: ByteArray, private val sink: Access
     /** 连接关闭时调用：残留半个包或缺 marker 的 PES 都算失败。 */
     fun finish() {
         if (failed) throw MalformedMessageException("视频流已经失败")
-        if (state != STATE_LENGTH || headFill != 0) throw MalformedMessageException("视频连接结束时仍有未收完的 RTP 包")
-        if (pesLength != 0) throw MalformedMessageException("视频连接结束时 PES 缺少结尾 marker")
+        if (state != STATE_LENGTH) throw MalformedMessageException("视频连接结束时仍有未收完的 RTP 包")
+        // 0.3.27：重同步没对齐就断流时，尾巴上那 1..3 个字节本来就是垃圾，不必苛求收尾。
+        if (headFill != 0 && !resyncing) throw MalformedMessageException("视频连接结束时仍有未收完的 RTP 包")
+        if (pesLength != 0 && !resyncing) throw MalformedMessageException("视频连接结束时 PES 缺少结尾 marker")
     }
 
     private fun consume(data: ByteArray, from: Int, to: Int) {
@@ -109,12 +113,26 @@ internal class VideoDepacketizer(sessionKey: ByteArray, private val sink: Access
                     if (headFill == 4) {
                         headFill = 0
                         val length = be32(head, 0)
-                        if (length < 1 || length > MAX_PACKET) {
-                            throw MalformedMessageException("视频 RTP 包长 $length 不在 1..10MiB")
+                        if (length < 12 || length > MAX_PACKET) {
+                            // 0.3.27：错位自愈。手机侧一旦有包边界错位，这里读到的就是 RTP 头本身
+                            //（真机日志里的 2262911856 = 0x86DE…，正是「版本 2 + PT 96」的开头），
+                            // 原来直接抛错会把整个会话判成协议错误结束，用户看到的就是投屏卡住后退出。
+                            // 现在按字节滑动重新对齐：丢掉窗口首字节，保留后 3 字节继续凑 4 字节长度，
+                            // 只有连续滑满 RESYNC_LIMIT 仍凑不出合法包长，才认定视频链路真的坏了。
+                            if (resyncBytes >= RESYNC_LIMIT) {
+                                throw MalformedMessageException("视频 RTP 连续 $resyncBytes 字节都对不上包长（最后一次读到 $length）")
+                            }
+                            resyncBytes++
+                            System.arraycopy(head, 1, head, 0, 3)
+                            headFill = 3
+                            pesLength = 0
+                            lastSequence = -1
+                            resyncing = true
+                        } else {
+                            resyncBytes = 0
+                            packetLength = length.toInt()
+                            state = STATE_FIXED_HEADER
                         }
-                        if (length < 12) throw MalformedMessageException("视频 RTP 包不足 12 字节")
-                        packetLength = length.toInt()
-                        state = STATE_FIXED_HEADER
                     }
                 }
                 STATE_FIXED_HEADER -> {
@@ -327,6 +345,8 @@ internal class VideoDepacketizer(sessionKey: ByteArray, private val sink: Access
         const val MAX_PACKET = 10L * 1024 * 1024
         /** 本机资源限制（不是协议字段）：未完成的 PES 最多 10MiB。 */
         const val MAX_PES = MAX_PACKET
+        /** 0.3.27：错位自愈时最多滑动多少字节仍凑不出合法包长，就认定视频链路真的坏了。 */
+        const val RESYNC_LIMIT = 4096
         private const val PAYLOAD_TYPE = 96
         private const val LAST_SEQUENCE = 64999
         private const val SEQUENCE_COUNT = LAST_SEQUENCE + 1
