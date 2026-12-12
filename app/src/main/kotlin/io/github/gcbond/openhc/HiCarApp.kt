@@ -3,8 +3,10 @@ package io.github.gcbond.openhc
 import android.app.Application
 import io.github.gcbond.openhc.connection.ConnectionController
 import io.github.gcbond.openhc.connection.Phase
+import io.github.gcbond.openhc.core.auth.AuthDiagnostics
 import io.github.gcbond.openhc.diagnostics.LogRecorder
 import io.github.gcbond.openhc.location.CarLocationFeed
+import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.settings.AppSettings
 import io.github.gcbond.openhc.settings.CarHotspotAutoReader
 import io.github.gcbond.openhc.settings.WirelessPreferences
@@ -61,6 +63,9 @@ class HiCarApp : Application() {
         super.onCreate()
         // 一启动就开始记自己的日志（「设置 → 诊断 → 导出诊断日志」用），越早越能把启动过程记全。
         LogRecorder.start(this)
+        // 0.3.35 全量诊断包：认证层（纯 JVM 模块，不能直接用安卓日志）把 STS 全量参数交给这里，
+        // 与其它运行日志进同一份文件，导出诊断时一次带全，便于离线复算免码回连的 17。
+        AuthDiagnostics.sink = { message -> Log.i("HiCarAuth", message) }
         // 车机 GPS（0.3.31 起默认开）：启动即开始采，坐标进运行日志与诊断报告；没定位权限时由界面去申请
         if (AppSettings(this).carLocationEnabled) CarLocationFeed.start(this)
         registerActivityLifecycleCallbacks(uiVisibility)

@@ -17,8 +17,10 @@
  */
 package io.github.gcbond.openhc.core.auth.hichain
 
+import io.github.gcbond.openhc.core.auth.AuthDiagnostics
 import io.github.gcbond.openhc.core.auth.HcError
 import io.github.gcbond.openhc.core.auth.LocalIdentity
+import io.github.gcbond.openhc.core.auth.diagHex
 import io.github.gcbond.openhc.core.auth.crypto.AesGcm
 import io.github.gcbond.openhc.core.auth.crypto.Ed25519Keys
 import io.github.gcbond.openhc.core.auth.crypto.HmacSha256
@@ -306,7 +308,8 @@ internal class StsServer(
 
         // 0.3.31：官方口径直接签原文，历史口径先 SHA-256；两端口径必须一致，见 rawProof。
         val proof = selfEphemeralPublic + selfId + peerEphemeralPublic + peerId
-        val signature = identity.sign(if (rawProof) proof else Sha256.digest(proof))
+        val signed = if (rawProof) proof else Sha256.digest(proof)
+        val signature = identity.sign(signed)
         val authData = encryptPayload(sessionKey, signature, peerChallenge, random)
         if (base.state == ProtocolState.INIT) {
             myChallenge = random.draw(KeyAgreementConst.CHALLENGE_LENGTH)
@@ -314,6 +317,24 @@ internal class StsServer(
         val text = HiChainBuild.authStartResponse(authData, myChallenge, selfEphemeralPublic, salt, selfId, PEER_USER_TYPE_ACCESSORY)
         base.setState(ProtocolState.START_RESPONSE)
         cachedStartResponse = text
+        // 全量诊断：把本机这一步用到的全部输入与产出落日志，供离线复算（见 AuthDiagnostics）。
+        AuthDiagnostics.emit(
+            "STS-START 签名口径=${if (rawProof) "raw" else "sha256"} " +
+                "selfId(${selfId.size}B)=${selfId.diagHex()} " +
+                "peerId(${peerId.size}B)=${peerId.diagHex()} " +
+                "selfEpk(${selfEphemeralPublic.size}B)=${selfEphemeralPublic.diagHex()} " +
+                "peerEpk(${peerEphemeralPublic.size}B)=${peerEphemeralPublic.diagHex()} " +
+                "salt(${salt.size}B)=${salt.diagHex()} " +
+                "sessionKey(${sessionKey.size}B)=${sessionKey.diagHex()} " +
+                "myChallenge(${myChallenge.size}B)=${myChallenge.diagHex()} " +
+                "peerChallenge(${peerChallenge.size}B)=${peerChallenge.diagHex()} " +
+                "proofRaw(${proof.size}B)=${proof.diagHex()} " +
+                "proofSigned(${signed.size}B)=${signed.diagHex()} " +
+                "signature(${signature.size}B)=${signature.diagHex()} " +
+                "authData(${authData.size}B)=${authData.diagHex()} " +
+                "selfPublicKey(${identity.publicKey.size}B)=${identity.publicKey.diagHex()} " +
+                "selfAuthId(${identity.authId.size}B)=${identity.authId.diagHex()}",
+        )
         return text
     }
 
@@ -321,6 +342,14 @@ internal class StsServer(
         cachedEndResponse?.let { return it }
         if (!base.canSendEndResponse()) throw HcFailure(HcError.PROTOCOL_STATE_ERROR)
         val signature = decryptPayload(sessionKey, request.authData, myChallenge, KeyAgreementConst.STS_PLAIN_MAX) ?: run {
+            AuthDiagnostics.emit(
+                "STS-END 解密失败 sessionKey(${sessionKey.size}B)=${sessionKey.diagHex()} " +
+                    "myChallenge(${myChallenge.size}B)=${myChallenge.diagHex()} " +
+                    "salt(${salt.size}B)=${salt.diagHex()} " +
+                    "selfEpk(${selfEphemeralPublic.size}B)=${selfEphemeralPublic.diagHex()} " +
+                    "peerEpk(${peerEphemeralPublic.size}B)=${peerEphemeralPublic.diagHex()} " +
+                    "收到authData(${request.authData.size}B)=${request.authData.diagHex()}",
+            )
             base.setState(ProtocolState.ERROR)
             throw HcFailure(HcError.DECRYPT_FAILED)
         }
@@ -331,7 +360,27 @@ internal class StsServer(
         val message = peerEphemeralPublic + peerId + selfEphemeralPublic + selfId
         val proof = if (rawProof) message else Sha256.digest(message)
         val key = peerPublicKey()
-        if (key == null || !Ed25519Keys.verify(key, proof, signature)) {
+        val verified = key != null && Ed25519Keys.verify(key, proof, signature)
+        // 全量诊断：手机签名原文、手机签名、本机拼的原文、记录里的手机公钥，四样齐全才能离线判定
+        // 「拼法不对」「记录的公钥不是它签名那把」「authData 封装不对」中的哪一种。
+        AuthDiagnostics.emit(
+            "STS-END 验签=${if (verified) "通过" else "不等"} 签名口径=${if (rawProof) "raw" else "sha256"} " +
+                "signature(${signature.size}B)=${signature.diagHex()} " +
+                "我的原文(${message.size}B)=${message.diagHex()} " +
+                "我验的原文(${proof.size}B)=${proof.diagHex()} " +
+                "记录里手机公钥=${key?.diagHex() ?: "缺失"} " +
+                "selfEpk(${selfEphemeralPublic.size}B)=${selfEphemeralPublic.diagHex()} " +
+                "peerEpk(${peerEphemeralPublic.size}B)=${peerEphemeralPublic.diagHex()} " +
+                "selfId(${selfId.size}B)=${selfId.diagHex()} " +
+                "peerId(${peerId.size}B)=${peerId.diagHex()} " +
+                "salt(${salt.size}B)=${salt.diagHex()} " +
+                "sessionKey(${sessionKey.size}B)=${sessionKey.diagHex()} " +
+                "myChallenge(${myChallenge.size}B)=${myChallenge.diagHex()} " +
+                "peerChallenge(${peerChallenge.size}B)=${peerChallenge.diagHex()} " +
+                "收到authData(${request.authData.size}B)=${request.authData.diagHex()} " +
+                "selfPublicKey(${identity.publicKey.size}B)=${identity.publicKey.diagHex()}",
+        )
+        if (!verified) {
             base.setState(ProtocolState.ERROR)
             throw HcFailure(
                 HcError.VERIFY_PROOF_FAILED,

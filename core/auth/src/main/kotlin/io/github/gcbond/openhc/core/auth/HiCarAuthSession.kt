@@ -407,19 +407,19 @@ class HiCarAuthSession(
     private val STS_START_RESPONSE = 0x8011
 
     /**
-     * STS 报文摘要（诊断用）：只写字段长度与前 8 字节指纹。
+     * STS 报文摘要（诊断用）：0.3.35 起落**全量**十六进制，不再只落前 8 字节指纹。
      *
      * 手机免码回连回 17（`VERIFY_PROOF_FAILED`）时，能区分的线索只有「它解密出的原文
-     * 与我方签名原文是否同一串」以及「它按 authId 取到的是不是这把公钥」。这两件事在
-     * 日志里要能直接看到 epk/challenge/salt/authData 的实际字节，所以这里落长度与指纹，
-     * 不落明文密钥。
+     * 与我方签名原文是否同一串」以及「它按 authId 取到的是不是这把公钥」。前 8 字节指纹
+     * 只能说明字段变了，无法离线复算；全量落盘后才能在电脑上用 X25519/HKDF/GCM/Ed25519
+     * 逐步重算。这里出现的都是公开随机数、临时公钥与 AES-GCM 密文，不含长期私钥与 PIN。
      */
     private fun stsDigest(json: JsonObject): String {
         val payload = json["payload"] as? JsonObject ?: return "无 payload"
         val parts = ArrayList<String>(8)
         fun raw(name: String) {
             val value = payload[name] ?: return
-            parts += "$name=${value.toString().take(24)}"
+            parts += "$name=${value.toString()}"
         }
 
         fun blob(name: String) {
@@ -429,9 +429,7 @@ class HiCarAuthSession(
                 parts += "$name=非hex(${hex.length}字符)"
                 return
             }
-            val bytes = ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
-            val head = bytes.take(8).joinToString("") { "%02X".format(it) }
-            parts += "$name(${bytes.size}B:$head)"
+            parts += "$name(${hex.length / 2}B)=$hex"
         }
 
         raw("operationCode")
