@@ -24,7 +24,7 @@ import java.security.SecureRandom
 import java.util.Collections
 import kotlin.random.asKotlinRandom
 
-/** 建好的直连组，全部原样写进给手机的连接串。toString 不含组名和口令。 */
+/** 建好的直连组，全部原样写进给手机的连接串。toString 带组名、口令只给位数（口令明文不进日志）。 */
 class DirectGroup(
     /** 组主在直连网卡上的 IPv4（一般是 192.168.49.1），手机连它。 */
     val localIp: String,
@@ -48,7 +48,7 @@ class DirectGroup(
 
     override fun toString() =
         "DirectGroup($localIp，$frequencyMhz MHz（申请 ${requestedMhz ?: "由系统定"}，$frequencySource），网卡 $interfaceName，" +
-            "组主 MAC ${MacText.mask(ownerMac)}（${macSource.label}），组名与口令不显示)"
+            "组主 MAC ${MacText.mask(ownerMac)}（${macSource.label}），组名 $networkName，口令 ${passphrase.length} 位"
 }
 
 /** 直连组的事件，都在 [WifiDirectGroupOwner] 的工作线程上回调。 */
@@ -251,6 +251,12 @@ class WifiDirectGroupOwner(
         } else {
             name = fixedName?.takeIf { it.isNotEmpty() } ?: DirectGroupRules.networkName(random)
             pass = fixedPass?.takeIf { it.isNotEmpty() } ?: DirectGroupRules.passphrase(random)
+            // 到底按哪个组名、几位口令去申请的，必须单独留一行：系统（尤其 unisoc 的 P2P 栈）可能不采纳
+            // setNetworkName/setPassphrase，只有把「申请值」和建组后的「回读值」对上，才能判断固定身份到底生没生效。
+            log(
+                "按组名「$name」（${if (name == fixedName) "设置里固定的那个" else "每次随机"}）申请建组，" +
+                    "${pass.length} 位口令（${if (pass == fixedPass) "固定的" else "随机的"}），口令本身不进日志",
+            )
             attemptConfigured(m, ch, i, frequency)
         }
     }
@@ -421,6 +427,13 @@ class WifiDirectGroupOwner(
     private fun ready(group: WifiP2pGroup, iface: String, ip: String, frequency: Int) {
         val passphrase = group.passphrase?.takeIf { it.isNotEmpty() } ?: pass
         val networkName = group.networkName?.takeIf { it.isNotEmpty() } ?: name
+        // 系统回读的组名是不是就等于申请值：不一样说明 setNetworkName 没被采纳（或系统又套了前缀），
+        // 手机按我们写进连接串的组名去找网就永远找不到——这一行是「固定组名到底生效没」唯一能自证的地方。
+        log(
+            "组名核对：申请「$name」，系统回读「${group.networkName ?: "空"}」，" +
+                (if (networkName == name) "一致" else "不一致（系统没采纳申请值）"),
+        )
+        log("口令核对：申请 ${pass.length} 位，系统回读 ${(group.passphrase ?: "").length} 位（口令本身不进日志）")
         if (passphrase.isEmpty() || networkName.isEmpty()) return fail("读不到直连组的组名或口令，手机加不进来")
         if (!LocalHotspotRules.isWifiChannelFrequency(frequency)) {
             return fail("直连组建在 $frequency MHz，不是 2.4 / 5 GHz 的信道，手机按这套连接方式连不上")

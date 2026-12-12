@@ -321,7 +321,13 @@ object SoftApConfigReader {
 
     // ------------------------------------------------------------ 2. 热点配置文件
 
-    /** 系统把车主配好的热点落在这几个文件里（安卓 11 起走了 apex，老系统还在 `/data/misc/wifi`）。 */
+    /**
+     * 系统把车主配好的热点落在这几个文件里（安卓 11 起走了 apex，老系统还在 `/data/misc/wifi`）。
+     *
+     * 后三条是 2026-12 补的：方易通 7870 这台车机上前六条全读不到，但热点开着时 `hostapd.conf` 里一定有
+     * `ssid=` 和 `wpa_passphrase=` 这两行明文（hostapd 就是按它起的热点），只要读文件的身份够（本机 ADB 的 shell、
+     * root），这条比配置文件更接近「真正在用的那一份」。普通应用身份读不到时只会多一行「读不了」的日志，不影响别的来源。
+     */
     private val CONFIG_FILES = listOf(
         "/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml",
         "/data/misc/wifi/WifiConfigStoreSoftAp.xml",
@@ -329,22 +335,34 @@ object SoftApConfigReader {
         "/data/misc/wifi/softap.conf",
         "/data/vendor/wifi/softap.conf",
         "/vendor/etc/wifi/softap.conf",
+        "/data/vendor/wifi/hostapd/hostapd.conf",
+        "/data/vendor/wifi/hostapd.conf",
+        "/data/misc/wifi/hostapd.conf",
     )
 
     private val XML_STRING = Regex("""<string name="([^"]+)">([^<]*)</string>""")
     private val XML_INT = Regex("""<(?:int|long) name="([^"]+)" value="([^"]*)"\s*/>""")
 
-    /** 从车机热点配置文件里找热点名和密码。文件读不了（权限、不存在）就跳过。 */
+    /**
+     * 从车机热点配置文件里找热点名和密码。文件读不了（权限、不存在）就跳过。
+     *
+     * 每一路都要留一行日志：全都没读到时，诊断里得能看出是「文件不存在」「权限不够」还是「文件读到了但没有名称」，
+     * 否则只看一句「配置文件没读到」，现场没法判断该补哪条来源（2026-12 车机热点一直读不到，就是因为这一步没有逐条打点）。
+     */
     private fun romConfigFile(log: (String) -> Unit): Result? {
+        var found = 0
+        var readable = 0
         for (path in CONFIG_FILES) {
             val text = try {
                 val file = File(path)
                 if (!file.isFile) continue
+                found++
                 file.readText()
             } catch (e: Exception) {
                 log("热点配置文件 $path 读不了（${e.javaClass.simpleName}）")
                 continue
             }
+            readable++
             val strings = LinkedHashMap<String, String>()
             XML_STRING.findAll(text).forEach { strings[it.groupValues[1]] = it.groupValues[2] }
             // 频段在 xml 里是 `<int name="Band" value="1" />`，跟字符串字段放进同一张表，取值时不用再分。
@@ -365,7 +383,10 @@ object SoftApConfigReader {
             }
             val name = listOf("SSID", "ssid", "WifiApSsid", "ApSsid")
                 .firstNotNullOfOrNull { key -> strings[key]?.takeIf { plausibleName(it) } }
-                ?: continue
+            if (name == null) {
+                log("热点配置文件：$path 读到了（${strings.size} 个字段），但没有像热点名的字段")
+                continue
+            }
             val passphrase = listOf("Passphrase", "passphrase", "PreSharedKey", "PresharedKey", "wpa_passphrase", "wpa_psk")
                 .firstNotNullOfOrNull { key -> strings[key]?.takeIf { plausiblePassphrase(it) } }
                 .orEmpty()
@@ -374,13 +395,22 @@ object SoftApConfigReader {
             log("热点配置文件：$path 命中（名称${if (passphrase.isEmpty()) "有、密码没有" else "和密码都有"}）")
             return Result(name, passphrase, bandOfSoftAp(bandValue), Source.ROM_CONFIG_FILE)
         }
+        // 这几个文件本来就只有系统身份读得到：普通应用跑出来是「一个都不存在」，别当成没找过。
+        if (readable == 0) log("热点配置文件：试了 ${CONFIG_FILES.size} 个路径（存在 $found 个），都没有读到内容")
         return null
     }
 
     // ------------------------------------------------------------ 3. Settings 里的热点条目
 
-    private val SETTINGS_NAME_KEYS = listOf("soft_ap_ssid", "wifi_ap_ssid", "softap_ssid", "hotspot_ssid")
-    private val SETTINGS_SECRET_KEYS = listOf("soft_ap_passphrase", "wifi_ap_passphrase", "soft_ap_password", "wifi_ap_password")
+    private val SETTINGS_NAME_KEYS = listOf(
+        "soft_ap_ssid", "wifi_ap_ssid", "softap_ssid", "hotspot_ssid",
+        // 车机厂商常自己起名（方易通这类 ROM 尤其爱用后三种写法），键名猜不全就干脆多列几个。
+        "hotspot_name", "wifi_hotspot_ssid", "ap_ssid", "wifi_ap_name", "softap_name",
+    )
+    private val SETTINGS_SECRET_KEYS = listOf(
+        "soft_ap_passphrase", "wifi_ap_passphrase", "soft_ap_password", "wifi_ap_password",
+        "hotspot_password", "hotspot_passphrase", "soft_ap_pwd", "wifi_ap_pwd", "ap_password",
+    )
 
     /** `Settings.Secure` / `Settings.Global` 里的热点条目：普通应用可读，不需要特权。 */
     private fun systemSettings(context: Context, log: (String) -> Unit): Result? {
@@ -393,6 +423,7 @@ object SoftApConfigReader {
             log("系统设置：命中 Settings 的 $name")
             return Result(value, secret, null, Source.SYSTEM_SETTINGS)
         }
+        log("系统设置：Secure/Global 里试了 ${SETTINGS_NAME_KEYS.size} 个名字键，都没有热点名")
         return null
     }
 

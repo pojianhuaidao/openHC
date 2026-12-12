@@ -948,7 +948,19 @@ class WirelessController(
         )
         Log.i(TAG, "第 ${current.id} 次无线连接的清晰度：${clarity.key}，声明码率 ${VideoClarity.describe(config.display.bitrate)}")
         // 无线方式写进日志：诊断时不用再猜是热点还是直连组（设置值与本次实际走的网络一起记）。
-        Log.i(TAG, "第 ${current.id} 次无线连接的无线方式：WiFi 直连组（车机自带热点备选已删）")
+        // 0.3.32 起车机自带热点这条路又回来了，这里必须按本次实际走的分支写，写死「直连组」会把诊断带偏。
+        Log.i(
+            TAG,
+            "第 ${current.id} 次无线连接的无线方式：" + when {
+                directGroup ->
+                    "WiFi 直连组（车机建组做组主），组名「${wirelessPrefs.directGroupName}」，" +
+                        "${wirelessPrefs.directGroupPassphrase.length} 位口令"
+                carHotspot != null ->
+                    "车机自带热点（读到了热点配置，${carHotspot.band.label}，${carHotspot.passphrase.length} 位口令）"
+                else ->
+                    "车机自带热点（没读到热点配置，这次退回车机自建热点）"
+            },
+        )
         setAutoHold(null)
         // 记着的手机全在「待重配」里（都拒过免码回连）：这次别再净拨免密，直接按新手机处理，摆出二维码 + 连接码。
         val pendingOnly = trustStore.peerCount > 0 && trustStore.trustedPeerCount == 0
