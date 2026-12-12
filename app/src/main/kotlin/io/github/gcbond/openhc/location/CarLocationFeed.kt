@@ -1,6 +1,7 @@
 package io.github.gcbond.openhc.location
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.GnssStatus
@@ -59,7 +60,13 @@ object CarLocationFeed {
     fun hasPermission(context: Context): Boolean =
         context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
-    /** 开始采集；已经在采、或者没权限就什么都不做并返回 false。 */
+    /**
+     * 开始采集；已经在采、或者没权限就什么都不做并返回 false。
+     *
+     * 权限在函数入口先查一遍（[hasPermission]），下面每个系统调用都套 runCatching，
+     * 所以这里不需要 lint 再要求一次 checkPermission。
+     */
+    @SuppressLint("MissingPermission")
     fun start(context: Context): Boolean {
         if (started) return true
         val app = context.applicationContext
@@ -101,15 +108,17 @@ object CarLocationFeed {
             Log.i(TAG, lastError)
             return false
         }
-        val nmea = OnNmeaMessageListener { message, _ ->
-            // 只留定位句，GSV 之类的别把内存刷满
-            if (message.startsWith("\$GPGGA") || message.startsWith("\$GNGGA") || message.startsWith("\$GNRMC")) {
-                lastNmea = message.trim()
-            }
-        }
-        runCatching { lm.addNmeaListener(nmea, handler) }
-            .onFailure { Log.i(TAG, "addNmeaListener 失败：${name(it)}") }
+        // addNmeaListener / registerGnssStatusCallback 都是 API 24 起；minSdk 23 所以要判版本。
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val nmea = OnNmeaMessageListener { message, _ ->
+                // 只留定位句，GSV 之类的别把内存刷满
+                if (message.startsWith("\$GPGGA") || message.startsWith("\$GNGGA") || message.startsWith("\$GNRMC")) {
+                    lastNmea = message.trim()
+                }
+            }
+            runCatching { lm.addNmeaListener(nmea, handler) }
+                .onFailure { Log.i(TAG, "addNmeaListener 失败：${name(it)}") }
+            nmeaListener = nmea
             val callback = object : GnssStatus.Callback() {
                 override fun onSatelliteStatusChanged(status: GnssStatus) {
                     var used = 0
@@ -126,7 +135,6 @@ object CarLocationFeed {
         }
         locationManager = lm
         locationListener = listener
-        nmeaListener = nmea
         started = true
         startedAt = System.currentTimeMillis()
         lastError = ""
@@ -135,12 +143,15 @@ object CarLocationFeed {
     }
 
     /** 停止采集（进程要退的时候用得上；采集本身不占屏幕，正常情况一直开着）。 */
+    @SuppressLint("MissingPermission")
     fun stop() {
         if (!started) return
         val lm = locationManager
         locationListener?.let { runCatching { lm?.removeUpdates(it) } }
-        nmeaListener?.let { runCatching { lm?.removeNmeaListener(it) } }
-        gnssCallback?.let { runCatching { lm?.unregisterGnssStatusCallback(it) } }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            nmeaListener?.let { runCatching { lm?.removeNmeaListener(it) } }
+            gnssCallback?.let { runCatching { lm?.unregisterGnssStatusCallback(it) } }
+        }
         locationManager = null
         locationListener = null
         nmeaListener = null
