@@ -55,9 +55,12 @@ internal class WirelessSettingsState(context: Context) {
     var carHotspotChannel by mutableStateOf(prefs.carHotspotChannel)
         private set
 
-    /** 无线方式：true 走 WiFi 直连组（试验），false 走车机自带热点。 */
+    /** 无线方式：true 走 WiFi 直连组，false 走车机自带热点。 */
     var directGroup by mutableStateOf(prefs.directGroupMode)
         private set
+
+    /** 直连组固定下来的组名（只做展示，口令不显示）。 */
+    val directGroupName: String = prefs.directGroupName
 
     fun changeWiredOnly(value: Boolean) {
         wiredOnly = value
@@ -137,32 +140,54 @@ internal fun ConnectOnBluetoothSetting(state: WirelessSettingsState) {
 }
 
 /**
- * 无线方式：只有「WiFi 直连组」一条（车机自己建组做组主，把这个组发给手机加入）。
+ * 无线方式两条路，都是原版 HiCar 走过的：车机自带热点（车机系统里那个热点，手机按普通终端加入）和
+ * WiFi 直连组（车机自己建组做组主，把这个组发给手机加入）。
  *
- * 原来还有一条备选「车机自带热点」，实车日志显示手机只认 P2P 组主（softbus 的 `AddPeerRoleGoAbility`、
- * `LegacyConnectGroup`），备选连不上，留着只会让车主选错，已经删掉：这里不再给选择卡，也不再显示热点名、密码、
- * BSSID、信道、自动打开、连接前重开、扫描暂停这些只对热点有意义的项。组名和口令由车机建组时生成，不用填。
+ * 两条路的设置各自挂在选中的卡片下面：车机自带热点显示热点名、密码、BSSID、信道、自动打开、连接前重开、扫描暂停；
+ * 直连组只显示固定下来的组名和一段说明。连不上就换另一条，不用重装。
  */
 @Composable
 internal fun WirelessModeSetting(state: WirelessSettingsState) {
-    // 老版本存过「车机自带热点」：进设置页就归到直连组，连接时也只走直连（见 WirelessPreferences.directGroupMode）。
-    LaunchedEffect(Unit) {
-        if (!state.directGroup) state.changeDirectGroup(true)
-    }
-    CardBox {
-        RowTitle(stringResource(R.string.settings_wireless_mode))
-        RowDescription(stringResource(R.string.settings_wireless_mode_summary))
-        DetailNote(stringResource(R.string.settings_wireless_mode_direct_group_note))
-    }
+    val direct = state.directGroup
+    CardChoiceRow(
+        title = stringResource(R.string.settings_wireless_mode),
+        summary = stringResource(R.string.settings_wireless_mode_summary),
+        options = listOf(
+            CardOption(
+                stringResource(R.string.settings_wireless_mode_car),
+                stringResource(R.string.settings_wireless_mode_car_text),
+            ),
+            CardOption(
+                stringResource(R.string.settings_wireless_mode_direct_group),
+                stringResource(R.string.settings_wireless_mode_direct_group_text),
+                stringResource(R.string.settings_wireless_mode_direct_group_tag),
+            ),
+        ),
+        selected = if (direct) 1 else 0,
+        // 这条方式自己的设置放在卡片下面的面板里（见 CardChoiceRow）。
+        detail = { index ->
+            {
+                if (index == 1) {
+                    DetailNote(stringResource(R.string.settings_wireless_mode_direct_group_note))
+                    DetailNote(stringResource(R.string.settings_wireless_direct_group_identity, state.directGroupName))
+                } else {
+                    DetailNote(stringResource(R.string.settings_wireless_mode_car_note))
+                    CarHotspotFields(state)
+                    CarHotspotAutoSetting()
+                    ScanPauseSetting()
+                }
+            }
+        },
+        onSelect = { state.changeDirectGroup(it == 1) },
+    )
 }
 
 
 /**
  * 车机自带热点的名称、密码（输入即保存，密码显示成圆点；宽屏时并排）和频段。
  *
- * 备选路删掉后不再显示（名称、口令这些值仍留在设置里不动）。留着实现只为少动历史代码。
+ * 留空时连接时自动读车机系统里保存的热点名和密码，一般不用填。
  */
-@Suppress("unused")
 @Composable
 private fun CarHotspotFields(state: WirelessSettingsState) {
     val context = LocalContext.current

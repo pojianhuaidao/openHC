@@ -89,6 +89,10 @@ interface DirectGroupEvents {
 class WifiDirectGroupOwner(
     context: Context,
     private val events: DirectGroupEvents,
+    /** 固定的组名：给了就每次建组都用它（不再每次连接重新生成）。null 表示随机生成。 */
+    private val fixedName: String? = null,
+    /** 固定的口令：与 [fixedName] 成对使用。null 表示随机生成。 */
+    private val fixedPass: String? = null,
     private val log: (String) -> Unit,
 ) : LocalHotspotHandle {
     private val app: Context = context.applicationContext ?: context
@@ -245,8 +249,8 @@ class WifiDirectGroupOwner(
             pass = ""
             attemptPinned(m, ch, frequency)
         } else {
-            name = DirectGroupRules.networkName(random)
-            pass = DirectGroupRules.passphrase(random)
+            name = fixedName?.takeIf { it.isNotEmpty() } ?: DirectGroupRules.networkName(random)
+            pass = fixedPass?.takeIf { it.isNotEmpty() } ?: DirectGroupRules.passphrase(random)
             attemptConfigured(m, ch, i, frequency)
         }
     }

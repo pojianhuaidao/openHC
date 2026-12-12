@@ -922,13 +922,13 @@ class WirelessController(
         }
 
         cancelAutoRetry()
-        // 无线方式只有一条：WiFi 直连组（车机建组做组主，手机按 P2P 组主加入）。
-        // 车机自带热点那条备选路已删：实车日志里手机只认 P2P 组主，备选走不通，这里也不再读热点配置。
-        val directGroup = true
-        val carHotspot: CarHotspotSettings? = null
-        // 下面两项随「车机自带热点」一起失效，保留形参只为不改 Attempt 的构造。
-        val carHotspotAutoOpen = false
-        val carHotspotRebuild = false
+        // 无线方式两条路，都在原版 HiCar 里走过，由设置里的「无线方式」定：
+        // - WiFi 直连组：车机建 P2P 组做组主，手机按组主加入；
+        // - 车机自带热点：车机系统里那个热点本来就开着，手机按普通终端加入（本应用只读它，不改车机热点设置）。
+        val directGroup = wirelessPrefs.usesWifiDirect
+        val carHotspot: CarHotspotSettings? = wirelessPrefs.carHotspotSettings()
+        val carHotspotAutoOpen = CarHotspotAutoPreferences(app).enabled
+        val carHotspotRebuild = wirelessPrefs.carHotspotRebuild
         val current = Attempt(
             ++attemptCounter, kind, config, adapter, identity.host, beacon, bluetoothTrigger, reconnect, resumeWiredAfter, directGroup,
             carHotspot, carHotspotAutoOpen, carHotspotRebuild, dial,
@@ -1416,7 +1416,14 @@ class WirelessController(
             },
             // 直连：不开热点、不动车机自己的 WiFi，所以也不排「恢复车机 WiFi」。
             startDirect = if (directGroup) {
-                { events -> WifiDirectGroupOwner(app, events) { Log.i(TAG, "[$id] 直连：$it") } }
+                { events ->
+                    WifiDirectGroupOwner(
+                        app,
+                        events,
+                        fixedName = wirelessPrefs.directGroupName,
+                        fixedPass = wirelessPrefs.directGroupPassphrase,
+                    ) { Log.i(TAG, "[$id] 直连：$it") }
+                }
             } else {
                 null
             },

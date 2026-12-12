@@ -3,8 +3,11 @@ package io.github.gcbond.openhc.settings
 import android.content.Context
 import androidx.core.content.edit
 import io.github.gcbond.openhc.platform.wifi.CarHotspotSettings
+import io.github.gcbond.openhc.platform.wifi.DirectGroupRules
 import io.github.gcbond.openhc.platform.wifi.LocalHotspotRules
 import io.github.gcbond.openhc.platform.wifi.WifiBand
+import java.security.SecureRandom
+import kotlin.random.asKotlinRandom
 
 /**
  * 无线连接方式与自动连接手机的设置（单独一个 SharedPreferences 文件）。开关切换立即生效。
@@ -13,6 +16,7 @@ import io.github.gcbond.openhc.platform.wifi.WifiBand
 class WirelessPreferences(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    private val directGroupRandom = SecureRandom().asKotlinRandom()
 
     /**
      * 只用数据线连接：**已写死为关**（「连接方式」设置项已移除，见 [wiredOff]）。旧版存下的开关值不再读取，
@@ -48,17 +52,17 @@ class WirelessPreferences(context: Context) {
      * 备选走不通，留在设置里只会让车主选错。写入口保留（设置页不再提供切换），写进去也是 `true`。
      */
     var directGroupMode: Boolean
-        get() = true
-        set(value) = prefs.edit { putBoolean(KEY_DIRECT_GROUP, true) }
+        get() = prefs.getBoolean(KEY_DIRECT_GROUP, true)
+        set(value) = prefs.edit { putBoolean(KEY_DIRECT_GROUP, value) }
 
-    /** 走直连组时为 true。旧版本存下的 [KEY_WIFI_DIRECT] 不再读取。 */
-    val wifiDirect: Boolean get() = true
+    /** 走直连组时为 true。 */
+    val wifiDirect: Boolean get() = directGroupMode
 
-    /** 走直连组时为 true：连接一律改建直连组。 */
-    val usesWifiDirect: Boolean get() = true
+    /** 走直连组时为 true：这时 [carHotspotSettings] 返回 null，连接按直连组走。 */
+    val usesWifiDirect: Boolean get() = directGroupMode
 
-    /** 「车机自带热点」这条备选路已删，恒为 false。 */
-    val carHotspot: Boolean get() = false
+    /** 无线方式是不是「车机自带热点」：走直连组时为 false。 */
+    val carHotspot: Boolean get() = !directGroupMode
 
     /** 车机自带热点的名称（车主填的，原样）。 */
     var carHotspotName: String
@@ -108,12 +112,78 @@ class WirelessPreferences(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_CAR_HOTSPOT_REBUILD, value) }
 
     /**
-     * 下一次无线连接用的车机自带热点：备选路已删，恒返回 null，连接改建直连组。
+     * 下一次无线连接用的车机自带热点（照原版：车机热点是车机系统里本来就开着的那一个，这里只读、不改车机设置）。
      *
-     * 车主填过的热点名称、口令、频段、BSSID、信道都留在设置里不动（退出应用时重开车机热点用的是车机系统里那套配置，
-     * 与这里存的值无关），只是不再参与连接。
+     * 名称和口令先用设置页手填的；手填的没填齐，就用系统里存的热点配置读出来的真值（[CarHotspotAutoReader]，
+     * 走系统属性、配置文件、系统设置几层兜底，只读）。都拿不到就返回 null，这次仍按直连组走。
      */
-    fun carHotspotSettings(): CarHotspotSettings? = null
+    fun carHotspotSettings(): CarHotspotSettings? {
+        if (!carHotspot) return null
+        val (manualBssid, manualChannel) = manualHotspotExtras()
+        manualCarHotspotSettings()?.let {
+            return CarHotspotSettings(it.networkName, it.passphrase, it.band, manualBssid, manualChannel)
+        }
+        val auto = CarHotspotAutoReader.cached()
+        if (auto == null || !auto.confident || auto.networkName.isEmpty()) {
+            CarHotspotAutoReader.warmUp(appContext)
+            return null
+        }
+        return CarHotspotSettings(
+            auto.networkName,
+            auto.passphrase,
+            auto.band ?: defaultHotspotBand(),
+            manualBssid,
+            manualChannel,
+            auto.channel,
+        )
+    }
+
+    /** 设置里手工填的车机热点；名称或密码没填都算没填（手填的按有密码的热点处理）。 */
+    private fun manualCarHotspotSettings(): CarHotspotSettings? {
+        val name = carHotspotName
+        val password = carHotspotPassword
+        if (name.isEmpty() || password.isEmpty()) return null
+        return CarHotspotSettings(name, password, defaultHotspotBand())
+    }
+
+    /**
+     * 设置页手填的热点 BSSID 和信道：格式合法才算填了（[LocalHotspotRules.manualBssid]、
+     * [LocalHotspotRules.manualChannel]）；填错的不进连接串，只当没填。
+     */
+    private fun manualHotspotExtras(): Pair<String?, Int> =
+        LocalHotspotRules.manualBssid(carHotspotBssid) to LocalHotspotRules.manualChannel(carHotspotChannel)
+
+    private fun defaultHotspotBand(): WifiBand = if (carHotspotFiveGhz) WifiBand.GHZ_5 else WifiBand.GHZ_2
+
+    /**
+     * 直连组名与口令（照原版车机热点的做法：名称、密码是固定的一份，不每次连接都换）。
+     *
+     * 第一次要用时生成一份并写盘，之后每次建组都用这一份，手机记住的就是同一个组；换一份走
+     * [resetDirectGroupIdentity]。Android 10 起系统才允许指定组名和口令，Android 6~9 由系统生成、建组后读回。
+     */
+    val directGroupName: String
+        get() = storedDirectGroupValue(KEY_DIRECT_GROUP_NAME) { DirectGroupRules.networkName(directGroupRandom) }
+
+    val directGroupPassphrase: String
+        get() = storedDirectGroupValue(KEY_DIRECT_GROUP_PASS) { DirectGroupRules.passphrase(directGroupRandom) }
+
+    /** 换一份新的组名和口令（旧的那份作废）。 */
+    @Synchronized
+    fun resetDirectGroupIdentity() {
+        prefs.edit {
+            putString(KEY_DIRECT_GROUP_NAME, DirectGroupRules.networkName(directGroupRandom))
+            putString(KEY_DIRECT_GROUP_PASS, DirectGroupRules.passphrase(directGroupRandom))
+        }
+    }
+
+    @Synchronized
+    private fun storedDirectGroupValue(key: String, generate: () -> String): String {
+        prefs.getString(key, null)?.takeIf { it.isNotEmpty() }?.let { return it }
+        val value = generate()
+        prefs.edit { putString(key, value) }
+        return value
+    }
+
 
     /** 用无线连成功过（投屏开始过）的手机的蓝牙地址（大写），最近连成功的在最后。「自动连接手机」只拨这些手机。 */
     val knownPhoneList: List<String>
@@ -209,6 +279,8 @@ class WirelessPreferences(context: Context) {
 
         /** 无线方式：车机自带热点（默认）还是 WiFi 直连组（[directGroupMode]）。 */
         private const val KEY_DIRECT_GROUP = "direct_group_mode"
+        private const val KEY_DIRECT_GROUP_NAME = "direct_group_name"
+        private const val KEY_DIRECT_GROUP_PASS = "direct_group_pass"
         private const val KEY_CAR_HOTSPOT = "car_hotspot"
         private const val KEY_CAR_HOTSPOT_NAME = "car_hotspot_name"
         private const val KEY_CAR_HOTSPOT_PASSWORD = "car_hotspot_password"

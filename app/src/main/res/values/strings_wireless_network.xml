@@ -18,6 +18,7 @@
     <string name="app_exit_plain">正在退出…</string>
     <string name="app_exit_no_adb">退出时没能重新打开车机热点（%1$s），车机里存的热点配置没有改动。</string>
     <string name="settings_wireless_mode_car_note">名称和密码留空时自动从车机系统里读，一般不用填。热点要开着，或者打开下面的「自动打开车机热点」。</string>
+    <string name="settings_wireless_direct_group_identity">组名和口令本版固定：%1$s，手机会记住这个组，不用每次重新配对。</string>
     <string name="settings_car_hotspot_name">车机热点名（留空自动读取）</string>
     <string name="settings_car_hotspot_password">车机热点密码（留空自动读取）</string>
     <string name="settings_car_hotspot_bssid">热点 BSSID（可留空）</string>
