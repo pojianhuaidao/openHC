@@ -66,6 +66,10 @@ class AppSettings(context: Context) {
     }
 
     /** 安卓 13 起的通知权限问过一次了（拒绝了也不再追问）。 */
+    /** 车机 GPS 采集：0.3.31 起默认开，采到的坐标写进运行日志与诊断报告。 */
+    var carLocationEnabled: Boolean
+        get() = prefs.getBoolean(KEY_CAR_LOCATION, true)
+        set(value) = prefs.edit { putBoolean(KEY_CAR_LOCATION, value) }
     var notificationPermissionAsked: Boolean
         get() = prefs.getBoolean(KEY_NOTIFICATION_ASKED, false)
         set(value) = prefs.edit { putBoolean(KEY_NOTIFICATION_ASKED, value) }
@@ -77,7 +81,8 @@ class AppSettings(context: Context) {
         const val KEY_MANUAL_BT = "manual_bluetooth_address"
         const val KEY_USB_ATTACH_ACCEPTED = "usb_attach_accepted"
         const val KEY_NOTIFICATION_ASKED = "notification_permission_asked"
-        const val KEY_FULL_SCREEN = "full_screen"
+        const val KEY_CAR_LOCATION = "car_location_enabled"
+    const val KEY_FULL_SCREEN = "full_screen"
         const val KEY_DARK_THEME = "dark_theme"
         const val KEY_THEME_MODE = "theme_mode"
 

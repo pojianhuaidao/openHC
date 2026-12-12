@@ -39,6 +39,11 @@ class HiCarAuthSession(
     private val authenticators: AccessoryAuthenticatorFactory,
     /** 只用来在配置没给连接码时生成连接码。 */
     private val random: SecureRandom,
+    /**
+     * 0.3.31：STS 证明签名口径，见 [AccessoryAuthConfig.stsRawProof]。
+     * 默认 false 保持历史口径（C 向量与模拟手机桩都按它产出）；生产入口显式传 true。
+     */
+    private val stsRawProof: Boolean = false,
     /** 由握手内容决定回给手机的车机信息（例如车型、品牌、桌面能力），值都是字符串。 */
     private val deviceInfo: (PhoneHandshake) -> Map<String, String>,
 ) {
@@ -264,6 +269,7 @@ class HiCarAuthSession(
                 peerAuthId = deviceId,
                 pin = pin,
                 authIdPrefix = config.authIdPrefix,
+                stsRawProof = stsRawProof,
             ),
         )
         val note = HiCarAuthAction.Note(

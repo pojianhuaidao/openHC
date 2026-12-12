@@ -66,6 +66,8 @@ class KotlinAccessoryAuthenticator(
     /** 对端（手机）认证身份。 */
     private val peerId = config.peerAuthId.toByteArray(Charsets.US_ASCII)
     private val pin: ByteArray? = config.pin
+    /** 0.3.31：STS 证明签名口径，见 [AccessoryAuthConfig.stsRawProof]。 */
+    private val stsRawProof: Boolean = config.stsRawProof
     private val identity: LocalIdentity
     /**
      * 0.3.26：本机认证身份，**取自已落盘身份**，不再直接用 `config.selfAuthId`。
@@ -376,7 +378,7 @@ class KotlinAccessoryAuthenticator(
             Modular.STS -> if (nav.isRequest) {
                 if (sts == null) {
                     if (pake != null || pakeClientBuilt) throw HcFailure(HcError.REPEATED_REFERENCE)
-                    sts = StsServer(selfId, peerId, SESSION_KEY_LENGTH, identity, random) {
+                    sts = StsServer(selfId, peerId, SESSION_KEY_LENGTH, identity, random, stsRawProof) {
                         // 待重配的也拿记录里的公钥去验：车机不抢先判「未信任」，让手机侧自己把这次免码拒掉。
                         trustedPeer?.publicKey
                     }

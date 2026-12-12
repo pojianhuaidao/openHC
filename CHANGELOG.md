@@ -1,4 +1,24 @@
-## 未发布（0.3.30）
+## 未发布（0.3.31）
+
+- 修复（免码回连 `Peer(17)` 的签名原文口径）：`StsServer.startResponse` 生成 `0x8011` 的 proof 时，原先对
+  `本端临时公钥 ‖ 本端 authId ‖ 对端临时公钥 ‖ 对端 authId` 先做一次 SHA-256 再交给 Ed25519 签（`endResponse`
+  验手机签名时同样多套了一层）。而 hichain 的 STS 服务端（`generate_sts_response_sign`）是把上面这四个字段按结构体
+  顺序直接做 ED25519 签名，Ed25519 内部本就对消息做 SHA-512，外面不再包一层 SHA-256。手机侧按原结构体拼串验签，
+  与多套一层哈希的原文必然不等，于是解密成功、验签失败，回 `0x8080` / `errorCode=17`。现在 `StsServer` 增加
+  `rawProof` 口径开关，`startResponse` 签名与 `endResponse` 验签两端一起切；生产两条接线（`Layers`、`WirelessLayers`）
+  显式走官方口径（直接对原文签 / 验），C 向量与模拟手机桩保留历史口径继续逐字节回归，避免悄悄改掉基线。
+- 新增（车机 GPS 采集，默认开启）：`location/CarLocationFeed` 用 `gps` provider 每秒取一次定位、同时挂 NMEA 与
+  卫星状态监听，定位结果逐条写进运行日志，导出诊断新增独立「车机 GPS」段与头部事实项（权限、是否在采、定位次数、
+  可见/参与定位卫星数、最近一次经纬度精度海拔速度方位、最近一条 NMEA）。
+- 说明（坐标为什么不发给手机）：原版 APK 的车机→手机业务数据只有 `HiCarAdapter.sendCarData(dataType, byte[])`，
+  `dataType` 被限定在 500..599，全包实际用到 18 个值（500 音量、501 日夜、502 品牌图标、503 导航顶栏、504 通话可用、
+  506 手刹、509 call、511 shareData、514 requestAAData、515 mediaDataResp、523 虚拟 modem、528 requestAIData、
+  529 requestApp、530 senceDataResp、531 messageMetaData、532 castFailed/authorized、543 videoKey、560 音频能力），
+  里面没有位置类型；503 只是导航顶栏 JSON，不含经纬度。原版自身的 `com.syu.gps.LocationService` 也只是采完打日志、
+  不往外发。因此本版只把 GPS 采在车机侧可查可用，不伪造一条协议里没有定义的坐标上报。
+- 版本号升到 0.3.31（331）。
+
+## 已发布（0.3.30）
 
 - 修复（`Peer(17)` 之后本机把证据一起销毁了）：以前手机回 `0x8080` / `errorCode=17` 就调 `clearPairingVerified`，把这条记录的真机确认时间搬进 `voidedVerifiedAt` 后永久置空。结果是诊断头部只能报「已作废」，看不出这台到底确认过多长时间，手机侧修好后也没有恢复路径。现在只 `markReconnectPending`：免码门禁照样关（`peerTrusted = 有记录 && 不在待重配`），盘上记录照样压住，但确认时间保留。
 - 增强（STS 报文取证）：免码回连的 `0x0011` 请求与 `0x8011` 应答现在各记一行诊断，落 `operationCode`、`keyLength`、`peerUserType`、`version`，以及 `peerAuthId`、`epk`、`challenge`、`salt`、`authData` 的**字节数与前 8 字节指纹**（不落明文密钥）。手机回 17（`VERIFY_PROOF_FAILED`）时要区分「它解密出的原文与我方签名原文不是同一串」还是「它按 authId 取到的不是这把公钥」，只能靠这两组实际字节对照。

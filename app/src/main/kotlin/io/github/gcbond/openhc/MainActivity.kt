@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import io.github.gcbond.openhc.audio.MicPermission
+import io.github.gcbond.openhc.location.CarLocationFeed
 import io.github.gcbond.openhc.connection.CarHome
 import io.github.gcbond.openhc.connection.ConnectionController
 import io.github.gcbond.openhc.connection.DeviceInfo
@@ -128,6 +129,13 @@ class MainActivity : ComponentActivity() {
             askNextPermission()
         }
 
+    /** 车机 GPS 采集要定位权限；结果回来按设置决定开不开。 */
+    private val locationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            Log.i(TAG, if (granted) "定位权限已授予：开始采集车机 GPS" else "用户没有给定位权限：车机 GPS 采集不可用")
+            if (granted && settings.carLocationEnabled) CarLocationFeed.start(this)
+        }
+
     private val vpnConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val kind = pendingStart
         pendingStart = null
@@ -198,6 +206,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        requestCarLocationIfNeeded()
         if (savedInstanceState == null) handleLaunch(intent)
     }
 
@@ -329,6 +338,19 @@ class MainActivity : ComponentActivity() {
     }
 
     /** 开始前的运行时权限按顺序问，每样只自动问一次；问完（同意与否）接着 [continueStart]。 */
+    /** 车机 GPS 采集默认开：没定位权限就先申请，已授权就直接开。 */
+    private fun requestCarLocationIfNeeded() {
+        if (!settings.carLocationEnabled) {
+            Log.i(TAG, "车机 GPS 采集已在设置里关掉")
+            return
+        }
+        if (!CarLocationFeed.hasPermission(this)) {
+            locationPermission.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+            return
+        }
+        CarLocationFeed.start(this)
+    }
+
     private fun askNextPermission() {
         if (pendingStart == null) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !settings.notificationPermissionAsked &&

@@ -38,7 +38,7 @@
         - 蓝牙：安卓 11 及以前是安装即授予的旧权限；安卓 12 起开 RFCOMM 监听要运行时权限「附近的设备」。
         - WiFi：读写 WiFi 状态是普通权限；开本地热点在安卓 13 起要「附近的 WiFi 设备」（声明不用于定位），
           更早的版本要精确位置（安卓 12/12L 上要和大致位置一起申请，系统框里才能选精确；安卓 8～12 开热点还要系统定位开关打开）。
-          安卓 9 及以下「退出后恢复车机 WiFi」用 CHANGE_WIFI_STATE 打开 WiFi。本应用不读取位置。
+          安卓 9 及以下「退出后恢复车机 WiFi」用 CHANGE_WIFI_STATE 打开 WiFi。位置权限只给车机 GPS 采集用（0.3.31 起）。
     -->
     <uses-permission
         android:name="android.permission.BLUETOOTH"
@@ -55,12 +55,12 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
-    <uses-permission
-        android:name="android.permission.ACCESS_FINE_LOCATION"
-        android:maxSdkVersion="32" />
-    <uses-permission
-        android:name="android.permission.ACCESS_COARSE_LOCATION"
-        android:maxSdkVersion="32" />
+    <!--
+        0.3.31 起车机 GPS 采集（默认开启）走的就是这两个权限，所以不再用 maxSdkVersion="32" 封顶：
+        封顶的话安卓 13 上声明被忽略，GPS 永远拿不到定位。开热点在安卓 13 起走 NEARBY_WIFI_DEVICES，与此无关。
+    -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- 这个属性安卓 12 起才有、这个权限安卓 13 起才有，老版本上两者都不起作用。 -->
     <uses-permission
         android:name="android.permission.NEARBY_WIFI_DEVICES"

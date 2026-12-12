@@ -18,6 +18,7 @@ import io.github.gcbond.openhc.core.auth.ServiceId
 import io.github.gcbond.openhc.core.common.identity.DeviceId
 import io.github.gcbond.openhc.connection.UsbAutoConnect
 import io.github.gcbond.openhc.identity.BuildStamp
+import io.github.gcbond.openhc.location.CarLocationFeed
 import io.github.gcbond.openhc.platform.wifi.HotspotProbe
 import io.github.gcbond.openhc.platform.wifi.LocalHotspotRules
 import io.github.gcbond.openhc.platform.wifi.SoftApConfigReader
@@ -106,6 +107,9 @@ internal object DiagnosticsExport {
         // 现场快照要跑一次车机本机的 ADB（几秒），先取：摘要里要报它到底取到没取到。
         val snapshot = HotspotSnapshot.collect(app)
         writer.write(DiagnosticsReport.header(facts(app, now, snapshot.summary)))
+        writer.write(DiagnosticsReport.section("车机 GPS（本机采集，0.3.31 起默认开启）"))
+        writer.write(CarLocationFeed.snapshot(app))
+        writer.write("\n")
         writer.write(DiagnosticsReport.section("网络现场快照（车机本机 ADB，shell 身份；只读，不启停热点、不改设置）"))
         for (line in snapshot.lines) {
             writer.write(DiagnosticsReport.redact(line))
@@ -178,6 +182,8 @@ internal object DiagnosticsExport {
             "配对记录（0x8080 排查）" to pairingFact(app),
             // 0.3.26：本机认证身份的现值和期望值（authId 后 8 位 = 公钥指纹），用于判断「手机按 authId 拿错公钥」。
             "认证身份（免码回连排查）" to authIdentityFact(app),
+            // 0.3.31：车机 GPS 采集状态与最近一次定位，判断这台车机的 GPS 能不能用、精度多少。
+            "车机 GPS" to CarLocationFeed.factLine(app),
         )
     }
 

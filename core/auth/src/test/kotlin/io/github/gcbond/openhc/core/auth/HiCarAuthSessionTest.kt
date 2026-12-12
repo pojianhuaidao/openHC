@@ -34,7 +34,7 @@ class HiCarAuthSessionTest {
         HiCarAuthConfig(Synthetic.SERVICE, Synthetic.CAR_ID, env["version"]!!.jsonPrimitive.content, pin),
         KotlinAccessoryAuthenticator.factory(store, SequenceRandom(seed)),
         SecureRandom(),
-        info,
+        deviceInfo = info,
     )
 
     private fun handshake(hasPin: Boolean, usb: Boolean = true, deviceId: String = Synthetic.PHONE_ID, extra: String = ""): String {

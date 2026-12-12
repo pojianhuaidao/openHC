@@ -255,6 +255,11 @@ internal class StsServer(
     private val keyLength: Int,
     private val identity: LocalIdentity,
     private val random: SecureRandom,
+    /**
+     * 0.3.31：证明签名是否按官方 hichain 口径直接签拼接串（不再先 SHA-256 预哈希）。
+     * 见 [io.github.gcbond.openhc.core.auth.AccessoryAuthConfig.stsRawProof]。
+     */
+    private val rawProof: Boolean = false,
     private val peerPublicKey: () -> ByteArray?,
 ) {
     private val base = ProtocolBase()
@@ -299,7 +304,9 @@ internal class StsServer(
         sessionKey = Hkdf.sha256(shared, salt, KeyAgreementConst.STS_AUTH_INFO, KeyAgreementConst.STS_SESSION_KEY_LENGTH)
         Arrays.fill(shared, 0)
 
-        val signature = identity.sign(Sha256.digest(selfEphemeralPublic + selfId + peerEphemeralPublic + peerId))
+        // 0.3.31：官方口径直接签原文，历史口径先 SHA-256；两端口径必须一致，见 rawProof。
+        val proof = selfEphemeralPublic + selfId + peerEphemeralPublic + peerId
+        val signature = identity.sign(if (rawProof) proof else Sha256.digest(proof))
         val authData = encryptPayload(sessionKey, signature, peerChallenge, random)
         if (base.state == ProtocolState.INIT) {
             myChallenge = random.draw(KeyAgreementConst.CHALLENGE_LENGTH)
@@ -322,8 +329,9 @@ internal class StsServer(
             throw HcFailure(HcError.MEMCPY_ERROR)
         }
         val message = peerEphemeralPublic + peerId + selfEphemeralPublic + selfId
+        val proof = if (rawProof) message else Sha256.digest(message)
         val key = peerPublicKey()
-        if (key == null || !Ed25519Keys.verify(key, Sha256.digest(message), signature)) {
+        if (key == null || !Ed25519Keys.verify(key, proof, signature)) {
             base.setState(ProtocolState.ERROR)
             throw HcFailure(
                 HcError.VERIFY_PROOF_FAILED,

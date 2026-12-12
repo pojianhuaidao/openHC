@@ -114,7 +114,7 @@ internal object Vectors {
 }
 
 internal fun carConfig(pin: String?, peer: String = Synthetic.PHONE_ID, authIdPrefix: String? = null) =
-    AccessoryAuthConfig(Synthetic.SERVICE, Synthetic.CAR_ID, peer, pin, authIdPrefix)
+    AccessoryAuthConfig(Synthetic.SERVICE, Synthetic.CAR_ID, peer, pin, authIdPrefix, stsRawProof = false)
 
 /** 把动作列表折算成原驱动的结果码序列：进度原样，成功 0，失败 1。 */
 internal fun List<AccessoryAction>.resultCodes(): List<Int> = mapNotNull {

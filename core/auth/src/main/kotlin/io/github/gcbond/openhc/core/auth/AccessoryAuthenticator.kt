@@ -100,6 +100,18 @@ class AccessoryAuthConfig(
      * null 表示沿用 0.3.25 的老规则（本机 authId 就是 [selfAuthId]），只给老调用点与测试用。
      */
     val authIdPrefix: String? = null,
+    /**
+     * 0.3.31：STS 证明签名口径。
+     *
+     * false = 历史口径：先 SHA-256(本端 epk || 本端 id || 对端 epk || 对端 id) 再 Ed25519 签名。
+     * true  = 官方 hichain C 实现口径（`generate_sts_response_sign` 直接对拼接串做 Ed25519，
+     *         ed25519 内部自带 SHA-512，不再额外预哈希）。
+     *
+     * 免码回连一直死在手机 0x8080 / errorCode=17（VERIFY_PROOF_FAILED），而首次配对（PAKE 路径，
+     * 不含 STS 证明）每次都能成功、写库后立刻回连就 17——报错点恰好只在“服务端证明签名”这一步。
+     * 生产按官方口径走 true；C 向量测试（accessory-vectors.json 由旧口径产出）显式传 false。
+     */
+    val stsRawProof: Boolean = false,
 ) {
     private val pinBytes: ByteArray? = pin?.toByteArray(Charsets.US_ASCII)
 
