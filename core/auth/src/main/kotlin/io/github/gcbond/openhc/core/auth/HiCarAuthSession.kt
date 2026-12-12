@@ -347,13 +347,20 @@ class HiCarAuthSession(
         hiChainSeen = true
         val received = messageCode(data)
         val replies = ArrayList<String>(1)
+        val stsNotes = ArrayList<String>(1)
         val actions = ArrayList<HiCarAuthAction>()
         for (action in auth.onMessage(data)) {
             when (action) {
                 is AccessoryAction.Send -> {
                     // 认证库消息先规整成紧凑 JSON 再放进 data。
                     val parsed = parseJsonObject(action.message, "认证库消息")
-                    replies += codeText(parsed["message"].strictInt())
+                    val sentCode = parsed["message"].strictInt()
+                    replies += codeText(sentCode)
+                    // 0.3.30：STS 应答（0x8011）把各字段长度与前 8 字节指纹写进诊断。
+                    // 手机回 17（VERIFY_PROOF_FAILED）时，只有这些值能和手机侧记录对照。
+                    if (sentCode == STS_START_RESPONSE) {
+                        stsNotes += "STS 应答字段：" + runCatching { stsDigest(parsed) }.getOrElse { "摘要失败" }
+                    }
                     val inner = CompactJson.write(parsed)
                     actions += HiCarAuthAction.Send((envelopeHead(OPER_HICHAIN, inner) + "}").toByteArray(Charsets.UTF_8))
                 }
@@ -378,9 +385,63 @@ class HiCarAuthSession(
             }
         }
         val answer = if (replies.isEmpty()) "不回" else "回 ${replies.joinToString("、")}"
+        if (received == codeText(STS_START_REQUEST)) {
+            stsNotes.add(
+                0,
+                "STS 请求字段：" + runCatching { stsDigest(parseJsonObject(data, "认证库消息")) }.getOrElse { "摘要失败" },
+            )
+        }
+        for (note in stsNotes) actions += HiCarAuthAction.Note(note)
         actions.add(0, HiCarAuthAction.Note("认证库消息：收到 $received，$answer"))
         return actions
     }
+
+    /** STS 认证开始消息的两个方向（诊断用）。 */
+    private val STS_START_REQUEST = 0x0011
+    private val STS_START_RESPONSE = 0x8011
+
+    /**
+     * STS 报文摘要（诊断用）：只写字段长度与前 8 字节指纹。
+     *
+     * 手机免码回连回 17（`VERIFY_PROOF_FAILED`）时，能区分的线索只有「它解密出的原文
+     * 与我方签名原文是否同一串」以及「它按 authId 取到的是不是这把公钥」。这两件事在
+     * 日志里要能直接看到 epk/challenge/salt/authData 的实际字节，所以这里落长度与指纹，
+     * 不落明文密钥。
+     */
+    private fun stsDigest(json: JsonObject): String {
+        val payload = json["payload"] as? JsonObject ?: return "无 payload"
+        val parts = ArrayList<String>(8)
+        fun raw(name: String) {
+            val value = payload[name] ?: return
+            parts += "$name=${value.toString().take(24)}"
+        }
+
+        fun blob(name: String) {
+            val value = payload[name] ?: return
+            val hex = value.toString().trim('"')
+            if (hex.isEmpty() || hex.length % 2 != 0 || !hex.all { it.isHexDigit() }) {
+                parts += "$name=非hex(${hex.length}字符)"
+                return
+            }
+            val bytes = ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+            val head = bytes.take(8).joinToString("") { "%02X".format(it) }
+            parts += "$name(${bytes.size}B:$head)"
+        }
+
+        raw("operationCode")
+        raw("keyLength")
+        raw("peerUserType")
+        raw("version")
+        blob("peerAuthId")
+        blob("epk")
+        blob("challenge")
+        blob("salt")
+        blob("authData")
+        return if (parts.isEmpty()) "无可识别字段" else parts.joinToString("，")
+    }
+
+    private fun Char.isHexDigit(): Boolean =
+        this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'
 
     /** 认证库消息的消息码（诊断用）；解析不了不在这里报错，交给认证器按原样处理。 */
     private fun messageCode(text: String): String = try {

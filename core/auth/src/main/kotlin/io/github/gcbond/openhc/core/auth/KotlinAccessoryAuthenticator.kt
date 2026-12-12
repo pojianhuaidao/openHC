@@ -182,13 +182,15 @@ class KotlinAccessoryAuthenticator(
             // 不删本机的记录（删了用户在车机上看不出发生过什么），改成标记「待重配」：
             // 这台手机下次按免码回连来时按未信任处理，界面直接给二维码 + 配对码，用户在手机上删掉旧记录再扫码即可。
             if (peerTrusted || pendingPairing != null) {
-                // 0.3.22：手机明确回了拒绝（0x8080 / errorCode=17），本机这条记录就该作废重配，不能再当已配对去免码回连。
-                // 两种情况都要回滚：
+                // 0.3.22：手机明确回了拒绝（0x8080 / errorCode=17），本机这条记录不能再当已配对去免码回连。
+                // 两种情况都要压住免码门禁：
                 // ① 本次没输码、按旧记录免码回连被拒：旧记录手机那边已经不认了；
                 // ② 本次刚用 PIN 码配对完就被拒：手机没把长期公钥落盘（手机侧 KVStore Not found），
                 //    本机若照旧记着，下次又是一轮 TRUSTED_RECONNECT → 0x8080 的死循环。
-                // 「真机确认过」先撤掉：不撤的话这条记录下次仍按已验证处理，又会直接免码回连、又被同一个 errorCode 拒掉。
-                runCatching { trustStore.clearPairingVerified(serviceId, peerId) }
+                // 0.3.30：这里不再 clearPairingVerified。手机回 17 只说明它按 authId 没能验过本机这份证明，
+                // 本机记下的真机确认时间不该跟着销毁：作废会把 verifiedAt 搬进 voidedVerifiedAt 后永久变 null，
+                // 诊断里只剩「已作废」，看不出这台确认过多长时间，手机侧修好后也没有恢复路径。
+                // 免码门禁由下面的 markReconnectPending 关（peerTrusted = 有记录 && 不在待重配），不作废不等于放行。
                 // 标不标得上都不改本次的错误上报：写盘失败就下次照旧被拒，不影响本轮。
                 pending = runCatching {
                     trustStore.markReconnectPending(serviceId, peerId)
