@@ -137,6 +137,17 @@ class LocalHotspotOwner private constructor(context: Context) {
     /** 有连接在用（或在等）热点，或者有申请还没回话。 */
     val busy: Boolean get() = busyNow
 
+    /**
+     * 0.3.34：最近一次开好的热点真值（网络名、密码、频率都在里面）。
+     *
+     * 热点是本进程自己开的时候，系统不会把网络名和密码写进那些配置文件，只有这里拿得到；
+     * 上层拼连接串要吐给手机，必须用这份真值，否则「车机自带热点」这条无线方式永远只能干等配置读取失败。
+     * 热点关掉后不清：上层按当前连接状态自己判断用不用。
+     */
+    @Volatile
+    var lastReady: LocalHotspot? = null
+        private set
+
     /** 准备开一次热点：[LocalHotspotHandle.start] 才开始申请。[log] 在工作线程上调用。 */
     fun create(events: LocalHotspotEvents, log: (String) -> Unit = {}): LocalHotspotHandle {
         val id = synchronized(idLock) { nextId++ }
@@ -268,6 +279,7 @@ class LocalHotspotOwner private constructor(context: Context) {
                 "热点就绪：$hotspot；频率：${frequencySource.label}；BSSID：${macSource.label}；" +
                     "车机 WiFi 现在${if (stationEnabled()) "开着" else "关着"}（当前连接 ${stationFrequency()} MHz）",
             )
+            lastReady = hotspot
             if (!stopped) events.onReady(hotspot)
         }
 

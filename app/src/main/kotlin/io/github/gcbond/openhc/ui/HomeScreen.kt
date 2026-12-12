@@ -121,7 +121,6 @@ internal fun HomeScreen(
                     onExit,
                     Modifier.padding(top = if (compact) 10.dp else 18.dp),
                 )
-                if (!cable) OpenWifiHint(Modifier.padding(top = gap))
                 IdentityHomeNotice(identity, Modifier.padding(top = gap))
                 WifiRestoreCard(Modifier.padding(top = gap))
                 HomeBanners(wiredState, wireless, wirelessActions, Modifier.padding(top = gap))
@@ -213,26 +212,6 @@ private fun WiredOffToggle(checked: Boolean, onChange: (Boolean) -> Unit, modifi
         ) {
             Box(Modifier.size(14.dp).clip(CircleShape).background(if (checked) Palette.Background else Palette.Muted))
         }
-    }
-}
-
-/** 大字提示：无线要靠车机的 WiFi，没开就扫不了码。 */
-@Composable
-private fun OpenWifiHint(modifier: Modifier = Modifier) {
-    val compact = LocalCompact.current
-    Row(
-        modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        Icon(Glyphs.Wifi, contentDescription = null, tint = Palette.Accent, modifier = Modifier.size(if (compact) 28.dp else 32.dp))
-        Spacer(Modifier.size(if (compact) 10.dp else 14.dp))
-        Text(
-            stringResource(R.string.home_open_wifi),
-            style = UiType.cardTitle(compact).copy(fontSize = UiType.cardTitle(compact).fontSize * 1.3f),
-            color = Palette.Accent,
-            textAlign = TextAlign.Center,
-        )
     }
 }
 

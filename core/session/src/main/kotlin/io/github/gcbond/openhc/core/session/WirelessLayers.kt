@@ -99,7 +99,7 @@ internal class ProductionWirelessLayers(
     override fun auth(pinCode: String): AuthLayer {
         val factory = AccessoryAuthenticatorFactory { KotlinAccessoryAuthenticator(it, config.trustStore, config.random) }
         val info = config.authDeviceInfo()
-        val session = HiCarAuthSession(config.authConfig(pinCode), factory, config.random, stsRawProof = true) { info }
+        val session = HiCarAuthSession(config.authConfig(pinCode), factory, config.random) { info }
         return object : AuthLayer {
             override fun feed(data: ByteArray, offset: Int, length: Int) = session.feed(data, offset, length)
             override fun onConnectionClosed() = session.onConnectionClosed()

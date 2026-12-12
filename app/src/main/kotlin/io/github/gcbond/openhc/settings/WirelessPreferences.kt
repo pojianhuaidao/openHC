@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.core.content.edit
 import io.github.gcbond.openhc.platform.wifi.CarHotspotSettings
 import io.github.gcbond.openhc.platform.wifi.DirectGroupRules
+import io.github.gcbond.openhc.platform.wifi.LocalHotspotOwner
 import io.github.gcbond.openhc.platform.wifi.LocalHotspotRules
 import io.github.gcbond.openhc.platform.wifi.WifiBand
 import java.security.SecureRandom
@@ -52,17 +53,17 @@ class WirelessPreferences(context: Context) {
      * 备选走不通，留在设置里只会让车主选错。写入口保留（设置页不再提供切换），写进去也是 `true`。
      */
     var directGroupMode: Boolean
-        get() = prefs.getBoolean(KEY_DIRECT_GROUP, true)
+        get() = prefs.getBoolean(KEY_DIRECT_GROUP, false)
         set(value) = prefs.edit { putBoolean(KEY_DIRECT_GROUP, value) }
 
     /** 走直连组时为 true。 */
     val wifiDirect: Boolean get() = directGroupMode
 
     /** 走直连组时为 true：这时 [carHotspotSettings] 返回 null，连接按直连组走。 */
-    val usesWifiDirect: Boolean get() = directGroupMode
+    val usesWifiDirect: Boolean get() = if (directGroupMode) true else detectCarHotspot() == null
 
     /** 无线方式是不是「车机自带热点」：走直连组时为 false。 */
-    val carHotspot: Boolean get() = !directGroupMode
+    val carHotspot: Boolean get() = !usesWifiDirect
 
     /** 车机自带热点的名称（车主填的，原样）。 */
     var carHotspotName: String
@@ -117,12 +118,16 @@ class WirelessPreferences(context: Context) {
      * 名称和口令先用设置页手填的；手填的没填齐，就用系统里存的热点配置读出来的真值（[CarHotspotAutoReader]，
      * 走系统属性、配置文件、系统设置几层兜底，只读）。都拿不到就返回 null，这次仍按直连组走。
      */
-    fun carHotspotSettings(): CarHotspotSettings? {
-        if (!carHotspot) return null
+    /** 本次连接要用的车机热点配置：走直连组时为 null（上层据此建直连组）。 */
+    fun carHotspotSettings(): CarHotspotSettings? = if (usesWifiDirect) null else detectCarHotspot()
+
+    /** 车机热点到底拿不拿得到（手填 → 系统里存的 → 本进程自己开好的），与本次走哪条路无关。 */
+    private fun detectCarHotspot(): CarHotspotSettings? {
         val (manualBssid, manualChannel) = manualHotspotExtras()
         manualCarHotspotSettings()?.let {
             return CarHotspotSettings(it.networkName, it.passphrase, it.band, manualBssid, manualChannel)
         }
+        openedHotspotSettings()?.let { return it }
         val auto = CarHotspotAutoReader.cached()
         if (auto == null || !auto.confident || auto.networkName.isEmpty()) {
             CarHotspotAutoReader.warmUp(appContext)
@@ -136,6 +141,20 @@ class WirelessPreferences(context: Context) {
             manualChannel,
             auto.channel,
         )
+    }
+
+    /**
+     * 0.3.34：本进程自己开好的热点真值（网络名 + 密码 + 频率）。
+     *
+     * 车机热点这条无线方式以前只认「手填」和「系统里存的热点配置」两路：热点是 HiCar 自己开的时候，
+     * 系统根本没把网络名和密码写进配置文件，于是两路都空、只能退回直连组。热点开好时这里一定有值。
+     */
+    private fun openedHotspotSettings(): CarHotspotSettings? {
+        val hotspot = LocalHotspotOwner.existing()?.lastReady ?: return null
+        if (hotspot.networkName.isEmpty() || hotspot.passphrase.isEmpty()) return null
+        val (manualBssid, manualChannel) = manualHotspotExtras()
+        val band = if (hotspot.frequencyMhz >= 5000) WifiBand.GHZ_5 else WifiBand.GHZ_2
+        return CarHotspotSettings(hotspot.networkName, hotspot.passphrase, band, manualBssid, manualChannel, 0)
     }
 
     /** 设置里手工填的车机热点；名称或密码没填都算没填（手填的按有密码的热点处理）。 */
