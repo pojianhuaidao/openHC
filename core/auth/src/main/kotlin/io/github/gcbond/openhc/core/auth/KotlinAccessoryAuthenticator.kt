@@ -63,17 +63,8 @@ class KotlinAccessoryAuthenticator(
 ) : AccessoryAuthenticator {
 
     private val serviceId = ServiceId.of(config.service)
-    /** 对端（手机）认证身份的文本形式（64 个十六进制字符）：查信任库、记日志都用它。 */
+    /** 对端（手机）认证身份。 */
     private val peerId = config.peerAuthId.toByteArray(Charsets.US_ASCII)
-    /**
-     * 0.3.34：STS 证明原文里的对端认证身份用的是它的**二进制**（32 字节），不是这串十六进制字符本身。
-     *
-     * 报文字段 `peerAuthId` 是十六进制文本：手机发来的是 64 个字符，我们回的 `0x8011` 里也是 64 个字符
-     * （`hex(selfId)`，selfId 32 字节），解出来都是 32 字节。0.3.26~0.3.33 把这串字符的 ASCII（64 字节）
-     * 拼进了签名原文，原文比手机算的长 32 字节，Ed25519 必然验不过：手机回 `0x8080`、`errorCode=17`
-     * （VERIFY_PROOF_FAILED）。与签名前是否先做 SHA-256 无关——PIN 配对用的是同一套摘要签名且能成功。
-     */
-    private val peerIdBinary: ByteArray = hexToBytes(config.peerAuthId) ?: peerId
     private val pin: ByteArray? = config.pin
     /** 0.3.31：STS 证明签名口径，见 [AccessoryAuthConfig.stsRawProof]。 */
     private val stsRawProof: Boolean = config.stsRawProof
@@ -387,7 +378,7 @@ class KotlinAccessoryAuthenticator(
             Modular.STS -> if (nav.isRequest) {
                 if (sts == null) {
                     if (pake != null || pakeClientBuilt) throw HcFailure(HcError.REPEATED_REFERENCE)
-                    sts = StsServer(selfId, peerIdBinary, SESSION_KEY_LENGTH, identity, random, stsRawProof) {
+                    sts = StsServer(selfId, peerId, SESSION_KEY_LENGTH, identity, random, stsRawProof) {
                         // 待重配的也拿记录里的公钥去验：车机不抢先判「未信任」，让手机侧自己把这次免码拒掉。
                         trustedPeer?.publicKey
                     }
@@ -624,17 +615,4 @@ class KotlinAccessoryAuthenticator(
             HiChainBuild.inform(0)
         }
     }
-}
-
-/** 十六进制文本转字节：不是纯十六进制、或长度为奇数时返回 null。 */
-private fun hexToBytes(text: String): ByteArray? {
-    if (text.isEmpty() || text.length % 2 != 0) return null
-    val out = ByteArray(text.length / 2)
-    for (i in out.indices) {
-        val hi = Character.digit(text[i * 2], 16)
-        val lo = Character.digit(text[i * 2 + 1], 16)
-        if (hi < 0 || lo < 0) return null
-        out[i] = ((hi shl 4) or lo).toByte()
-    }
-    return out
 }

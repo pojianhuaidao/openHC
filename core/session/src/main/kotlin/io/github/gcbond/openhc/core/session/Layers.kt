@@ -144,7 +144,7 @@ internal class ProductionLayers(
     override fun auth(): AuthLayer {
         val factory = AccessoryAuthenticatorFactory { KotlinAccessoryAuthenticator(it, config.trustStore, config.random) }
         val info = config.authDeviceInfo()
-        val session = HiCarAuthSession(config.authConfig(), factory, config.random) { info }
+        val session = HiCarAuthSession(config.authConfig(), factory, config.random, stsRawProof = true) { info }
         return object : AuthLayer {
             override fun feed(data: ByteArray, offset: Int, length: Int) = session.feed(data, offset, length)
             override fun onConnectionClosed() = session.onConnectionClosed()
